@@ -2638,7 +2638,7 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
           : outboundHelp ? `Helps ${sourceTitle}`
         : choice === 'today' ? (sharedBy ? `Differs from ${sharedBy}` : `Updates ${sourceTitle}`)
           : choice === 'earlier' ? (sharedBy ? `${sharedBy}’s view holds` : `${sourceTitle} holds`)
-            : choice === 'confirmed' ? `Pattern · ${sourceTitle}`
+            : choice === 'confirmed' ? `${item.decision_reminder ? 'Insight' : 'Pattern'} · ${sourceTitle}`
               : sourceTitle;
       return <span key={key} {...handlers} className={`ml-1.5 inline-block max-w-[16rem] cursor-pointer truncate rounded-full border px-2 align-[2px] text-[11px] font-medium leading-5 hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] ${style.chip}`}>{label}</span>;
     }
@@ -3541,17 +3541,17 @@ function CardAction({ insight, kind, decision, sourceTitle, sourceDate, sharedBy
   }
 
   if (choice === 'confirmed') return <div className={box}>
-    <p className={`flex items-center gap-1.5 ${heading}`}><Check className="h-3.5 w-3.5" /> Marked as a pattern</p>
+    <p className={`flex items-center gap-1.5 ${heading}`}><Check className="h-3.5 w-3.5" /> {insight.decision_reminder ? 'Noted' : 'Marked as a pattern'}</p>
     <p className="mt-1 text-[14px] font-medium leading-relaxed text-[#4f3f0c]">{plainNoteText(insight.action)}</p>
     <div className="mt-2"><UndoButton onUndo={() => onChoose(null)} /></div>
   </div>;
   return <div className={`${box} flex items-center gap-3`}>
     <div className="min-w-0 flex-1">
-      <p className={heading}>A pattern in your notes</p>
+      <p className={heading}>{insight.decision_reminder ? 'Past decision' : 'A pattern in your notes'}</p>
       <p className="mt-1 text-[15px] font-semibold leading-relaxed text-[#4f3f0c]">{plainNoteText(insight.action)}</p>
     </div>
-    <IconChoice kind={kind} accept={false} label="Not a pattern" onClick={() => onChoose('rejected')} />
-    <IconChoice kind={kind} accept label="Yes, a pattern" onClick={() => onChoose('confirmed')} />
+    <IconChoice kind={kind} accept={false} label={insight.decision_reminder ? 'Dismiss' : 'Not a pattern'} onClick={() => onChoose('rejected')} />
+    <IconChoice kind={kind} accept label={insight.decision_reminder ? 'Note' : 'Yes, a pattern'} onClick={() => onChoose('confirmed')} />
   </div>;
 }
 
@@ -3644,7 +3644,7 @@ function SuggestionCard({ insight, kind, decision, notesById, trigger, outbound 
       {(trigger || insight.anchor) && <blockquote className="mt-3 border-l-2 border-[#ddd] pl-3 text-[13px] italic leading-relaxed text-[#777]">“{trigger
         ? <>{trigger.before}<span className={`rounded-sm px-0.5 not-italic text-[#444] ${HIGHLIGHT_STYLES[kind].idle}`}>{trigger.key}</span>{trigger.after}</>
         : plainNoteText(insight.anchor)}”</blockquote>}
-      <p className={`mt-4 leading-relaxed text-[#222] ${compact ? 'text-[14px]' : 'text-[16px]'}`}><InsightSentence insight={insight} kind={kind} onOpenSource={onOpenSource} /></p>
+      {(!insight.decision_reminder || !onChoose) && <p className={`mt-4 leading-relaxed text-[#222] ${compact ? 'text-[14px]' : 'text-[16px]'}`}><InsightSentence insight={insight} kind={kind} onOpenSource={onOpenSource} /></p>}
       {source && <p className="mt-2 text-[11px] text-[#999]">{outbound ? 'The earlier note this helps' : source.shared_by ? `From ${source.shared_by}’s notes` : 'From your notes'}: “{sourceTitle}” · {sourceDate}</p>}
       {onChoose
         ? <CardAction insight={insight} kind={kind} decision={decision} sourceTitle={sourceTitle} sourceDate={sourceDate} sharedBy={source?.shared_by ?? null} outbound={outbound} onChoose={onChoose} onOpenSource={onOpenSource} />
@@ -3793,7 +3793,7 @@ function designSynthesis(view: CardView, source: DesignSource, citedCount: numbe
     const words = plainNoteText(item.answer?.text ?? item.action);
     return { label: 'Will be added below your sentence', works: words, from: `${source.sharedBy ? `${source.sharedBy}’s` : 'Your'} exact words from ${where}`, accept: 'merged', acceptLabel: 'Merge', acceptText: words, dismiss: 'rejected', quiet: true };
   }
-  if (view.kind === 'insight') return { label: 'Insight', works: plainNoteText(item.action), from, accept: 'confirmed', acceptLabel: 'Note', dismiss: 'rejected' };
+  if (view.kind === 'insight') return { label: 'Insight', works: plainNoteText(item.action), from: item.decision_reminder ? '' : from, accept: 'confirmed', acceptLabel: 'Note', dismiss: 'rejected' };
   return null;
 }
 
@@ -3802,6 +3802,7 @@ function DesignEvidence({ view, cited, onOpenSource }: { view: CardView; cited: 
   const noteLink = (note: Note) => <button key={note.id} type="button" onClick={(event) => { event.stopPropagation(); onOpenSource(note.id); }} className="text-left text-[13px] text-[#55555B] hover:text-[#1B1B1F] hover:underline">
     {note.shared_by ? `${note.shared_by}’s ` : ''}{noteLabel(note)} · {formatDate(note.created_at)} ↗
   </button>;
+  if (view.item.decision_reminder) return <div className="flex flex-col items-start gap-1.5">{cited.map(noteLink)}</div>;
   // Each note on its own: what part it plays, its words and why it came back,
   // then the note itself (decided Nov 26, from the cofounder's card design).
   const evidence = (view.item.evidence ?? []).flatMap((entry) => {
@@ -3960,7 +3961,7 @@ function DesignSuggestionPanel({ view, position, total, notesById, outbound, ref
           <section aria-label="Synthesis" className="flex flex-col gap-3 rounded-[14px] border px-6 pb-5 pt-6" style={{ borderColor: tone.soft, background: tone.tint }}>
             <span className="text-[13px] font-semibold" style={{ color: tone.ink }}>{synthesis.label}</span>
             <p className={`${sheet ? 'text-[19px]' : 'text-[23px] tracking-[-0.01em]'} leading-[1.4] text-[#111114] ${synthesis.quiet ? 'font-medium' : 'font-semibold'}`}>{choice === 'merged' && view.decision?.text ? plainNoteText(view.decision.text) : synthesis.works}</p>
-            <span className={`${sheet ? 'text-[11px]' : 'text-xs'} text-[#55555B]`}>{synthesis.from}</span>
+            {synthesis.from && <span className={`${sheet ? 'text-[11px]' : 'text-xs'} text-[#55555B]`}>{synthesis.from}</span>}
           </section>
           <DesignEvidence view={view} cited={cited} onOpenSource={onOpenSource} />
           {buttons && !sheet && <div className="flex flex-wrap gap-2 border-t border-[#E2E2E6] pt-6">{buttons}</div>}

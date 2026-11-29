@@ -122,8 +122,8 @@ function logUsage(usage: TokenUsage, notesTotal: number, sectionsTotal: number, 
 async function loadCardHistory(supabase: ReturnType<typeof createClient>): Promise<CardHistory> {
   const { data, error } = await supabase
     .from("note_card_decisions")
-    .select("note_id, target_note_id, choice, kind, direction:insight->>direction, note_ids:insight->note_ids, anchor:insight->>anchor, problem:insight->problem, answer:insight->answer, quotes:insight->quotes, action:insight->>action")
-    .in("choice", ["solved", "helped", "rejected"])
+    .select("note_id, target_note_id, choice, kind, text, updated_at, direction:insight->>direction, note_ids:insight->note_ids, anchor:insight->>anchor, problem:insight->problem, answer:insight->>answer, quotes:insight->quotes, action:insight->>action")
+    .in("choice", ["solved", "helped", "rejected", "today", "earlier", "both"])
     .order("updated_at", { ascending: false })
     .limit(MAX_CARD_HISTORY_ROWS);
   if (error) {
@@ -135,6 +135,8 @@ async function loadCardHistory(supabase: ReturnType<typeof createClient>): Promi
     target_note_id: row.target_note_id,
     choice: row.choice,
     kind: row.kind,
+    text: row.text,
+    updated_at: row.updated_at,
     insight: {
       direction: row.direction,
       note_ids: row.note_ids,
