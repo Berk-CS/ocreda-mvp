@@ -37,6 +37,7 @@ const {
   inferIdeaKinds,
   EMPTY_CARD_HISTORY,
 } = require('../.relevance-build/relevance.js');
+const { noteWhyPrompt, readNoteWhy, runNoteWhyExperiment } = require('../.relevance-build/note-why-experiment.js');
 
 let passed = 0;
 const pending = [];
@@ -1555,6 +1556,15 @@ test('resolved contradiction history uses the selected side or the saved explana
   assert.strictEqual(history.resolved[0].decidedAt, contradictionChoice.updated_at);
 });
 
+test('an earlier contradiction choice uses the quoted side that the card offered', () => {
+  const history = readCardHistory([{
+    ...contradictionChoice,
+    choice: 'earlier',
+    insight: { ...contradictionChoice.insight, note_ids: ['another-supporting-note', 'night'] },
+  }]);
+  assert.strictEqual(history.resolved[0].stance, 'I work better at night');
+});
+
 test('a new draft opposing a saved decision gets a grounded, dated insight', async () => {
   const draft = 'I work better at night and plan to write then.';
   const notes = [note('morning'), note('night')];
@@ -1596,6 +1606,65 @@ test('decision reminders reject unknown decisions, invented passages, and verbat
     });
     assert.deepStrictEqual(out.insights, []);
   }
+});
+
+test('the note why is a short, optional inference scoped to the draft and its context', () => {
+  assert.match(noteWhyPrompt('The intro is too dense.', 'Write a book', { domain: 'Writing', goal: 'Finish the draft' }), /"life_goal":"Write a book"/);
+  assert.strictEqual(readNoteWhy('```json\n{"why":"  Find a clearer introduction.  "}\n```'), 'Find a clearer introduction.');
+  assert.strictEqual(readNoteWhy('{"why":null}'), undefined);
+  assert.strictEqual(readNoteWhy('not JSON'), undefined);
+  assert.strictEqual(readNoteWhy(JSON.stringify({ why: 'x'.repeat(301) })), undefined);
+});
+
+test('both arms search the same notes and ideas, and only A gets the inferred why', async () => {
+  const draft = 'The book introduction is too dense. I need a clearer opening.';
+  const notes = [note('common'), note('example'), note('structure')];
+  const sections = wholeDraftSection(draft);
+  const why = 'The writer is looking for a concrete way to simplify the opening.';
+  const lifeGoal = 'Write a book';
+  for (const variant of ['A', 'B']) {
+    const prompts = [];
+    const { outcome, comparison } = await runNoteWhyExperiment({
+      lifeGoal, why, variant,
+      run: (purpose) => searchRelevance({
+        draft, notes, goal: 'Finish the draft', purpose, findSections: async () => sections,
+        agentCount: 1, concurrency: 1, isRetryable: () => false,
+        generate: async (prompt) => {
+          prompts.push(prompt);
+          const ids = ['common', prompt.includes('"inferred_note_why"') ? 'example' : 'structure'];
+          return JSON.stringify({ results: ids.map((note_id) => ({ note_id, level: 4, relation_type: 'helps', explanation: 'This offers a way to improve the opening.' })) });
+        },
+      }),
+    });
+    assert.strictEqual(prompts.length, 2);
+    for (const prompt of prompts) {
+      for (const n of notes) assert.ok(prompt.includes(`ID: ${n.id}`));
+      assert.ok(prompt.includes(draft));
+      assert.ok(prompt.includes(lifeGoal));
+      assert.ok(prompt.includes('Finish the draft'));
+    }
+    assert.strictEqual(prompts[variant === 'A' ? 0 : 1].includes(why), true);
+    assert.strictEqual(prompts[variant === 'B' ? 0 : 1].includes(why), false);
+    assert.deepStrictEqual(comparison, { variant, aMatches: 2, bMatches: 2, overlap: 1 });
+    assert.deepStrictEqual(outcome.results.map((row) => row.note_id), ['common', variant === 'A' ? 'example' : 'structure']);
+  }
+});
+
+test('unclear why or incomplete coverage stays out of the comparison', async () => {
+  const baseline = { notesSearched: 2, notesTotal: 2, results: [] };
+  let calls = 0;
+  const unclear = await runNoteWhyExperiment({
+    lifeGoal: 'Write a book', variant: 'A',
+    run: async (purpose) => { calls++; assert.strictEqual(purpose.noteWhy, undefined); return baseline; },
+  });
+  assert.strictEqual(calls, 1);
+  assert.strictEqual(unclear.comparison, undefined);
+  const incomplete = await runNoteWhyExperiment({
+    lifeGoal: 'Write a book', why: 'Find a new introduction.', variant: 'A',
+    run: async (purpose) => purpose.noteWhy ? { ...baseline, notesSearched: 1 } : baseline,
+  });
+  assert.strictEqual(incomplete.outcome, baseline);
+  assert.strictEqual(incomplete.comparison, undefined);
 });
 
 run();

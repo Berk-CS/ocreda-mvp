@@ -26,6 +26,7 @@ import { isSampleGuide, loadSampleVault, SampleVault } from '@/lib/sample-vault'
 import { copyNotesToPublic } from '@/lib/sharing-api';
 import { listVaults, removeVault, setVaultInRetrieval, Vault } from '@/lib/vaults-api';
 import { FeedbackButton } from '@/components/FeedbackButton';
+import { recordNoteWhyEngagement } from '@/lib/note-why-engagement';
 
 type MuseMeta = { title: string; description: string; createdAt: string };
 type ProjectPage = { id: string; title: string; content: string; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
@@ -1885,6 +1886,10 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
   // Choices made on other notes that mark this one, such as a later note's answer to a problem here.
   const [incomingDecisions, setIncomingDecisions] = useState<IncomingCardDecision[]>([]);
   const [retrieval, setRetrieval] = useState<RelevanceSearch | null>(null);
+  const experimentRunId = retrieval?.note_why_run_id;
+  useEffect(() => {
+    if (experimentRunId) recordNoteWhyEngagement(experimentRunId, 'shown');
+  }, [experimentRunId]);
   // The sample vault's Start here note explains the app; searching it would
   // only spend AI credit on a guide.
   const isGuide = isSampleGuide(note);
@@ -2243,13 +2248,19 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
    */
   const decide = (view: (typeof cardLayout.views)[number], choice: CardChoice | null, text?: string) => {
     const previous = decisions[view.id];
+    const recordAction = () => {
+      if (experimentRunId && choice && choice !== previous?.choice && choice !== 'rejected' && choice !== 'downgraded'
+        && retrieval?.insights?.includes(view.item)) {
+        recordNoteWhyEngagement(experimentRunId, 'acted');
+      }
+    };
     // Solving an earlier note's problem hands the solution to that note: it is
     // saved there as its own solved card, and the card leaves this note.
     const handed = choice === 'solved' && view.item.direction === 'outbound' && !view.fromNoteId ? handedSolutionCard(view.item, note.id) : null;
     if (handed) {
       const marker: IncomingCardDecision = { ...handed.decision, cardId: handed.id, fromNoteId: handed.problemNoteId };
       setIncomingDecisions((current) => [...current, marker]);
-      saveCardDecision(handed.problemNoteId, handed.id, handed.decision).catch(() => {
+      saveCardDecision(handed.problemNoteId, handed.id, handed.decision).then(recordAction).catch(() => {
         setIncomingDecisions((current) => current.filter((item) => item !== marker));
         setSaveState('error');
       });
@@ -2271,7 +2282,7 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
       return updated;
     });
     apply(next);
-    saveCardDecision(note.id, view.id, next).catch(() => {
+    saveCardDecision(note.id, view.id, next).then(recordAction).catch(() => {
       apply(previous);
       setSaveState('error');
     });
@@ -2325,6 +2336,9 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
 
   /** Opens a past note in the side panel, scrolled to the words a card quoted from it. */
   const showCitedNote = (noteId: string, focus = '') => {
+    if (experimentRunId && noteById.has(noteId) && relevanceByNoteId.has(noteId)) {
+      recordNoteWhyEngagement(experimentRunId, 'opened');
+    }
     setPanelRelevance(relevanceByNoteId.get(noteId) ?? null);
     setPanelFocus(focus);
     setPanelNoteId(noteId);
@@ -3109,6 +3123,7 @@ function retrievalKeywords(value: string): string[] {
 
 type NoteSection = { id: string; index: number; label: string; text: string; start: number; end: number };
 type RelevanceSearch = {
+  note_why_run_id?: string;
   results: RelevanceResult[];
   coverage: RelevanceCoverage;
   summary?: string;

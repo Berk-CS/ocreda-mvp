@@ -92,6 +92,7 @@ function toRelevantNotesResponse(payload: Record<string, unknown> | null): Relev
   const sections = readSections(payload?.sections);
   return {
     results,
+    ...(typeof payload?.note_why_run_id === 'string' ? { note_why_run_id: payload.note_why_run_id } : {}),
     ...(sections ? { sections } : {}),
     summary: typeof payload?.summary === 'string' ? payload.summary.trim() : undefined,
     ...(insights ? { insights } : {}),
