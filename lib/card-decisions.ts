@@ -24,6 +24,7 @@ type Row = {
   insight: unknown;
   text: string | null;
   target_note_id: string | null;
+  updated_at?: string;
 };
 
 const CHOICES: CardChoice[] = ['solved', 'downgraded', 'helped', 'merged', 'today', 'earlier', 'both', 'confirmed', 'rejected'];
@@ -116,7 +117,7 @@ function adoptLegacyRows(userId: string, noteId: string): void {
 
 function saveBrowserRow(userId: string, noteId: string, cardId: string, decision: CardDecision | null): void {
   const rows = readBrowserRows(userId).filter((row) => !(row.note_id === noteId && row.card_id === cardId));
-  if (decision) rows.push(toRow(noteId, cardId, decision));
+  if (decision) rows.unshift({ ...toRow(noteId, cardId, decision), updated_at: new Date().toISOString() });
   writeBrowserRows(userId, rows);
 }
 

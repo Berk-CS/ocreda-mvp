@@ -130,6 +130,7 @@ export interface InsightEvidence {
 }
 
 export interface NoteInsight {
+  decision_reminder?: boolean;
   /** Verbatim passage of the searched text the insight is about. Empty when none could be matched. */
   anchor: string;
   intent: InsightIntent;

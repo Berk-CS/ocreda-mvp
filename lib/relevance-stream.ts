@@ -11,6 +11,7 @@ function readInsight(value: unknown, resultIds: Set<string>): NoteInsight | null
   const action = typeof row.action === 'string' ? row.action.trim() : '';
   const noteIds = Array.isArray(row.note_ids) ? row.note_ids.filter((id): id is string => typeof id === 'string' && resultIds.has(id)) : [];
   const kind = KINDS.includes(row.kind as CardKind) ? (row.kind as CardKind) : undefined;
+  const decisionReminder = kind === 'pattern' && row.decision_reminder === true;
   const quotes = Array.isArray(row.quotes) ? row.quotes.map((item) => readQuote(item, resultIds)) : [];
   // An answer with an empty note id is the searched note's own words.
   const answer = readQuote(row.answer, new Set([...resultIds, '']));
@@ -19,7 +20,7 @@ function readInsight(value: unknown, resultIds: Set<string>): NoteInsight | null
   // A contradiction's action is the choice the person makes, so it has no text.
   if (!text || (!action && kind !== 'contradiction') || !noteIds.length) return null;
   // A sentence whose quotes did not survive would show "{1}" to the person.
-  if (quotes.some((quote) => !quote) || [...text.matchAll(/\{(\d+)\}/g)].some((match) => !quotes[Number(match[1]) - 1])) return null;
+  if (quotes.some((quote) => !quote) || (!decisionReminder && [...text.matchAll(/\{(\d+)\}/g)].some((match) => !quotes[Number(match[1]) - 1]))) return null;
   // Each note's own line, kept only when every quote it uses is there.
   const evidence: InsightEvidence[] = (Array.isArray(row.evidence) ? row.evidence : []).flatMap((item): InsightEvidence[] => {
     if (!item || typeof item !== 'object') return [];
@@ -34,6 +35,7 @@ function readInsight(value: unknown, resultIds: Set<string>): NoteInsight | null
     anchor: typeof row.anchor === 'string' ? row.anchor : '',
     intent: INTENTS.includes(row.intent as InsightIntent) ? (row.intent as InsightIntent) : 'reflecting',
     ...(kind ? { kind } : {}),
+    ...(decisionReminder ? { decision_reminder: true } : {}),
     text,
     quotes: quotes as InsightQuote[],
     answer,
