@@ -13,3 +13,14 @@ Verify that production is running the updated `find-relevant-notes` Edge Functio
 ## 2.6 Note-why pilot
 
 For an enrolled test account, follow the [pilot setup and reporting guide](note-why-experiment.md). Run a fresh related-notes search from a saved personal note in a Domain after saving a life goal. A completed pair with a usable inferred why should record the shown arm and match counts. Open a surfaced note or take an affirmative card action, then verify the corresponding engagement timestamp. The pilot has no separate user-facing toggle or comparison screen.
+
+## Production rollout on November 29, 2026
+
+The Profile load failed because production Supabase was missing the life-goal columns and onboarding RPC. Production was also running a retrieval function that predated the decided-contradiction changes.
+
+- Applied `20261129190000_add_life_goal_onboarding.sql` and `20261129200000_add_note_why_experiments.sql`.
+- Deployed `find-relevant-notes` from the merged code.
+- Ran the read-only schema check and verified onboarding eligibility, Profile save and edit, and persisted values through the production API with a disposable test account.
+- Verified that the live model returned a dated reminder for an opposing draft and a saved contradiction decision. The same search produced no experiment run for the unenrolled test account. The pilot remains off, so live A/B engagement is pending.
+
+The older shared-note vault migration still has a production history discrepancy. Its schema was already present, and the rollout excluded its data backfill because rerunning it could move existing shared notes and remove saved retrievals.
