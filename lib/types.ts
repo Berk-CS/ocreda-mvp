@@ -222,6 +222,7 @@ export interface DomainGoal {
 }
 
 export interface RelevantNotesResponse {
+  note_why_run_id?: string;
   results: RelevanceResult[];
   coverage: RelevanceCoverage;
   /** The searched text's ideas. Missing from similarity search and from servers that predate sections. */
