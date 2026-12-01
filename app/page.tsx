@@ -2970,8 +2970,10 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
                   : !retrieval && (noteTooShortForRetrieval || !hasOtherNotes) ? <p className="py-16 text-center text-[15px] leading-relaxed text-[#6B6B70]">{noteTooShortForRetrieval ? `Write at least ${MIN_RELEVANCE_DRAFT_CHARS} characters, then find notes.` : 'Once you have another note, Ocreda can look for connections.'}</p>
                   : <>
                     {/* A run that stopped partway says so, rather than looking like one that found nothing. */}
-                    {insightFailed ? <div className="pt-6">{failedNotice}</div> : <div className="flex min-h-[320px] flex-col items-center justify-center gap-3.5 py-10 text-center">
-                      <span className="text-[15px] text-[#6B6B70]">{relatedCount ? 'Nothing to act on here, but these notes relate to it.' : 'Nothing from your notes here.'}</span>
+                    {/* Related notes but no card: one line above them, no empty block or search button,
+                        so it does not look like the search failed; the corner button reloads (Dec 1 feedback, item 6). */}
+                    {insightFailed ? <div className="pt-6">{failedNotice}</div> : retrieval && relatedCount ? <p className="pt-2 text-[15px] leading-relaxed text-[#6B6B70]">Nothing to act on here, but these notes relate to it.</p> : <div className="flex min-h-[320px] flex-col items-center justify-center gap-3.5 py-10 text-center">
+                      <span className="text-[15px] text-[#6B6B70]">Nothing from your notes here.</span>
                       <button type="button" onClick={() => requestReretrieval('relevant')} disabled={requiresDomain} className="flex min-h-[40px] items-center gap-2 rounded-[10px] border border-[#D6D6DB] bg-white px-3.5 text-sm font-medium text-[#2B2B2E] hover:border-[#b9b9c0] disabled:opacity-50"><RefreshCw className="h-4 w-4" /> {retrieval ? 'Search again' : 'Find notes'}</button>
                       {onImport && <span className="text-[13px] text-[#8A8A90]">or <button type="button" onClick={onImport} className="text-[#55555B] underline underline-offset-[3px]">import notes</button></span>}
                     </div>}
