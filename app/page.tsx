@@ -1124,12 +1124,6 @@ function NewNoteButton({ onClick, label, className }: { onClick: () => void; lab
   );
 }
 
-/** A note with no Domain yet: none at all, or still in Orphans. */
-function isUnsortedNote(note: Note): boolean {
-  const category = cleanCategory(note.category);
-  return !category || category.toLowerCase() === ORPHANS_MUSE.toLowerCase();
-}
-
 /** When something last happened in a note: written, or moved into its Domain. */
 function noteActivity(note: Note): string {
   const moved = note.category_updated_at ?? '';
@@ -1145,9 +1139,11 @@ function shortNoteDate(value: string): string {
 }
 
 /** The lists behind the Home bar's two halves, in a sheet like the note's suggestions. */
-function HomeBarSheet({ kind, muses, notes, notesByMuse, busy, onClose, onOpenMuse, onOpenNote, onManageDomains, onMoveNotes }: {
-  kind: 'domains' | 'notes'; muses: MuseMeta[]; notes: Note[]; notesByMuse: Map<string, Note[]>; busy: boolean;
-  onClose: () => void; onOpenMuse: (title: string) => void; onOpenNote: (note: Note) => void; onManageDomains: () => void;
+function HomeBarSheet({ kind, muses, notes, notesByMuse, pinnedMuseTitles, busy, onClose, onOpenMuse, onOpenNote, onTogglePin, onShowAllNotes, onMoveNotes }: {
+  kind: 'domains' | 'notes'; muses: MuseMeta[]; notes: Note[]; notesByMuse: Map<string, Note[]>; pinnedMuseTitles: string[]; busy: boolean;
+  onClose: () => void; onOpenMuse: (title: string) => void; onOpenNote: (note: Note) => void;
+  /** Pinned Domains are the ones on the home page. */
+  onTogglePin: (title: string) => void; onShowAllNotes: () => void;
   onMoveNotes: (noteIds: string[], domain: string) => Promise<boolean>;
 }) {
   // Select mode (notes list): tapping a row picks it, to move notes from any Domain at once.
@@ -1183,8 +1179,8 @@ function HomeBarSheet({ kind, muses, notes, notesByMuse, busy, onClose, onOpenMu
     // Most recently used first; Domains with no notes yet go last, newest first.
     .sort((a, b) => (b.last || '').localeCompare(a.last || '') || b.muse.createdAt.localeCompare(a.muse.createdAt));
 
-  const unsorted = notes.filter(isUnsortedNote).sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const sorted = notes.filter((note) => !isUnsortedNote(note)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // Orphans notes are listed with the rest, not as a box of notes to fix (Dec 1 feedback, item 4).
+  const sorted = [...notes].sort((a, b) => b.created_at.localeCompare(a.created_at));
   const todayKey = localDateKey(new Date().toISOString());
   const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const groups: { label: string; items: Note[] }[] = [
@@ -1219,8 +1215,8 @@ function HomeBarSheet({ kind, muses, notes, notesByMuse, busy, onClose, onOpenMu
           {kind === 'domains' ? <>
             {domainRows.length === 0 && <p className="px-3 py-6 text-sm text-[#8d8d92]">No Domains yet.</p>}
             <ul>
-              {domainRows.map(({ muse, count, last }) => <li key={muse.title}>
-                <button type="button" onClick={() => onOpenMuse(muse.title)} className="flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]">
+              {domainRows.map(({ muse, count, last }) => { const pinned = pinnedMuseTitles.includes(muse.title); return <li key={muse.title} className="flex min-w-0 items-center gap-1">
+                <button type="button" onClick={() => onOpenMuse(muse.title)} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]">
                   <Layers3 className="h-4 w-4 shrink-0 text-[#477bea]" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-[#222]">{muse.title}</span>
@@ -1228,22 +1224,12 @@ function HomeBarSheet({ kind, muses, notes, notesByMuse, busy, onClose, onOpenMu
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-[#bbb]" />
                 </button>
-              </li>)}
+                <button type="button" disabled={busy} onClick={() => onTogglePin(muse.title)} aria-pressed={pinned} aria-label={pinned ? `Unpin ${muse.title} from the home page` : `Pin ${muse.title} to the home page`} title={pinned ? 'Unpin from home' : 'Pin to home'} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] disabled:opacity-50 ${pinned ? 'text-[#477bea]' : 'text-[#b8b8be]'}`}><Pin className={`h-4 w-4 ${pinned ? 'fill-current' : ''}`} /></button>
+              </li>; })}
             </ul>
-            <button type="button" onClick={onManageDomains} className="mt-3 px-3 text-sm text-[#477bea] hover:text-[#315fc5]">Manage Domains</button>
+            {/* A clear way to every note, in place of the old "Manage Domains" link (Dec 1 feedback, item 4). */}
+            <button type="button" onClick={onShowAllNotes} className="mx-3 mt-4 flex h-11 w-[calc(100%-1.5rem)] items-center justify-center gap-2 rounded-xl border border-[#dcdce0] bg-white text-sm font-medium text-[#222] shadow-sm hover:border-[#adc3ff] hover:text-[#315fc5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]"><List className="h-4 w-4" /> See all {notes.length} {notes.length === 1 ? 'note' : 'notes'}</button>
           </> : <>
-            {unsorted.length > 0 && <section aria-label="Notes that need a Domain" className="mb-4 rounded-xl border border-[#f3d3b4] bg-[#fff7ef] p-2">
-              <h3 className="px-3 pb-1 pt-2 text-xs font-semibold text-[#b4570f]">{unsorted.length} {unsorted.length === 1 ? 'note needs' : 'notes need'} a Domain</h3>
-              <ul>
-                {unsorted.map((note) => <li key={note.id} className="flex min-w-0 items-center gap-2">
-                  <div className="min-w-0 flex-1">{noteRow(note)}</div>
-                  {!selecting && realDomains.length > 0 && <select aria-label={`Move “${noteLabel(note)}” to a Domain`} value="" disabled={busy} onChange={(event) => { if (event.target.value) void onMoveNotes([note.id], event.target.value); }} className="h-9 max-w-[42%] shrink-0 rounded-md border border-[#e0e0e0] bg-white px-2 text-xs text-[#477bea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] disabled:opacity-50">
-                    <option value="">Move to…</option>
-                    {realDomains.map((muse) => <option key={muse.title} value={muse.title}>{muse.title}</option>)}
-                  </select>}
-                </li>)}
-              </ul>
-            </section>}
             {groups.map((group) => <section key={group.label} aria-label={group.label} className="mb-3">
               <h3 className="px-3 pb-1 pt-2 text-xs font-normal text-[#8d8d92]">{group.label}</h3>
               <ul>{group.items.map((note) => <li key={note.id}>{noteRow(note)}</li>)}</ul>
@@ -1276,8 +1262,7 @@ function CortexHome({ vaults, onOpenVault, onToggleVaultRetrieval, onRemoveVault
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [barSheet, setBarSheet] = useState<'domains' | 'notes' | null>(null);
-  const unsortedCount = notes.filter(isUnsortedNote).length;
-  // Orphans is counted as unsorted notes, not as a Domain.
+  // The bar does not count Orphans notes: a count reads like a task list (Dec 1 feedback, item 4).
   const domainCount = muses.filter((muse) => muse.title.toLowerCase() !== ORPHANS_MUSE.toLowerCase()).length;
   const pinnedMuses = pinnedMuseTitles.map((title) => muses.find((muse) => muse.title.toLowerCase() === title.toLowerCase())).filter((muse): muse is MuseMeta => Boolean(muse));
   const unpinnedMuses = muses.filter((muse) => !pinnedMuseTitles.some((title) => title.toLowerCase() === muse.title.toLowerCase()));
@@ -1326,16 +1311,15 @@ function CortexHome({ vaults, onOpenVault, onToggleVaultRetrieval, onRemoveVault
           <Layers3 className="h-4 w-4 text-[#477bea]" /> {domainCount} {domainCount === 1 ? 'Domain' : 'Domains'}
         </button>
         <span className="my-4 w-px bg-[#ececef]" aria-hidden="true" />
-        <button type="button" onClick={() => setBarSheet('notes')} aria-label={`Open all ${notes.length} notes${unsortedCount ? `, ${unsortedCount} ${unsortedCount === 1 ? 'needs' : 'need'} a Domain` : ''}`} className="flex flex-1 items-center justify-center gap-1.5 pr-6 hover:text-[#222] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#477bea]">
+        <button type="button" onClick={() => setBarSheet('notes')} aria-label={`Open all ${notes.length} notes`} className="flex flex-1 items-center justify-center gap-1.5 pr-6 hover:text-[#222] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#477bea]">
           <span>{notes.length} {notes.length === 1 ? 'Note' : 'Notes'}</span>
-          {unsortedCount > 0 && <span className="flex items-center gap-1 text-[#b4570f]"><span aria-hidden="true">·</span><span className="h-1.5 w-1.5 rounded-full bg-[#e8892f]" aria-hidden="true" />{unsortedCount} unsorted</span>}
         </button>
       </div>
 
       {/* On a phone the bar spans the width, so the button sits just above it. */}
       <NewNoteButton onClick={onAddNote} label="Write a new note" className="bottom-[84px] right-4 md:bottom-6 md:right-8" />
 
-      {barSheet && <HomeBarSheet kind={barSheet} muses={muses} notes={notes} notesByMuse={notesByMuse} busy={busy} onClose={() => setBarSheet(null)} onOpenMuse={(title) => { setBarSheet(null); onOpenMuse(title); }} onOpenNote={(note) => { setBarSheet(null); onOpenNote(note); }} onManageDomains={() => { setBarSheet(null); onOpenMuses(); }} onMoveNotes={onMoveNotes} />}
+      {barSheet && <HomeBarSheet kind={barSheet} muses={muses} notes={notes} notesByMuse={notesByMuse} busy={busy} onClose={() => setBarSheet(null)} onOpenMuse={(title) => { setBarSheet(null); onOpenMuse(title); }} onOpenNote={(note) => { setBarSheet(null); onOpenNote(note); }} pinnedMuseTitles={pinnedMuseTitles} onTogglePin={onTogglePin} onShowAllNotes={() => setBarSheet('notes')} onMoveNotes={onMoveNotes} />}
 
       {searchOpen && <KnowledgeSearchOverlay request={{ query: '' }} notes={notes} sharedNotes={vaults.flatMap((vault) => vault.notes)} muses={muses} projects={projects} hideProjectColumn onClose={() => setSearchOpen(false)} onOpenPage={(project, page) => { setSearchOpen(false); onOpenPage(project, page); }} onOpenNote={(note) => { setSearchOpen(false); onOpenNote(note); }} />}
     </div>
@@ -1859,7 +1843,7 @@ function NoteDomainPicker({ category, muses, saving, onChange, showPrefix = fals
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={showPrefix ? 'start' : 'center'} sideOffset={6} className="z-[60] max-h-72 w-56 overflow-y-auto rounded-lg border-[#e0e0e0] bg-white p-1.5 shadow-xl">
-        {!hasOrphansDomain && <DropdownMenuItem disabled={saving} onSelect={() => { if (current) onChange(null); }} className={itemClassName}>
+        {!hasOrphansDomain && <DropdownMenuItem disabled={saving} onSelect={() => { if (current) onChange(ORPHANS_MUSE); }} className={itemClassName}>
           {ORPHANS_MUSE} {!current && <Check className="h-4 w-4 text-[#477bea]" />}
         </DropdownMenuItem>}
         {!hasOrphansDomain && muses.length > 0 && <DropdownMenuSeparator className="my-1 bg-[#ececef]" />}
@@ -1950,6 +1934,8 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
   // Mobile starts with the note itself; desktop has room to show suggestions
   // alongside it immediately.
   const [summaryOpen, setSummaryOpen] = useState(false);
+  // On a phone the panel opens to half the screen; dragging its bar up shows all of it (Dec 1 feedback, item 7).
+  const [sheetFull, setSheetFull] = useState(false);
   // Below the width where the note and the panel fit side by side, the design's
   // phone layout applies: the panel is a sheet that rises over the note.
   const narrowScreen = useNarrowScreen();
@@ -2520,6 +2506,31 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
    * What the phone's footer bar says: what the search found, by kind ("1
    * insight · 2 related notes"), or plainly that there is nothing (decided Nov 25).
    */
+  // An Orphans note opens the panel on its Domain picker, so the note can be
+  // read while its Domain is picked (Dec 1 feedback, item 1; it was a pop-up).
+  useEffect(() => {
+    if (requiresDomain && !isGuide) setSummaryOpen(true);
+    // Only a note that arrives in Orphans should open the panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note.id, requiresDomain]);
+  useEffect(() => { if (!summaryOpen) setSheetFull(false); }, [summaryOpen]);
+
+  const hidePanel = () => { if (designView) closeDesignPanel(); else setSummaryOpen(false); };
+  const orphanDomainPanel = <div className="flex min-h-0 flex-1 flex-col">
+    {!sheetMode && <div className="flex shrink-0 justify-end px-6 pt-4 sm:px-8"><button type="button" onClick={hidePanel} aria-label="Hide suggestions panel" title="Hide suggestions panel" className="flex h-11 w-11 items-center justify-center rounded-xl text-[#55555B] hover:bg-white"><PanelRightOpen className="h-[18px] w-[18px]" /></button></div>}
+    <div className={`min-h-0 flex-1 overflow-y-auto ${sheetMode ? 'px-5 pb-6' : 'px-6 pb-10 sm:px-12'}`}>
+      <section aria-labelledby="orphan-domain-title" className="max-w-[644px]">
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#edf3ff] text-[#477bea]"><FolderPlus className="h-5 w-5" /></div>
+        <h2 id="orphan-domain-title" className="mt-4 text-lg font-semibold text-[#202020]">Choose a Domain for this note</h2>
+        <p className="mt-2 text-sm leading-relaxed text-[#666]">This note is in Orphans. Pick its Domain so Ocreda has the right context, then it finds related notes.</p>
+        {assignableMuses.length > 0 ? <div className="mt-5 space-y-2">
+          {assignableMuses.map((domain) => <button key={domain.title} type="button" disabled={saving} onClick={() => onChangeDomain(domain.title)} className="flex w-full items-start justify-between gap-4 rounded-lg border border-[#dedede] bg-white px-4 py-3 text-left hover:border-[#8fb1ff] hover:bg-[#f7f9ff] disabled:opacity-50"><span><span className="block text-sm font-medium text-[#222]">{domain.title}</span>{domain.description && <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-[#777]">{domain.description}</span>}</span><ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#999]" /></button>)}
+        </div> : <p className="mt-5 rounded-lg bg-white px-4 py-3 text-sm text-[#666]">Create your first Domain, then this note will be placed there.</p>}
+        <button type="button" disabled={saving} onClick={onCreateDomain} className="mt-4 flex items-center gap-2 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] disabled:opacity-50"><Plus className="h-4 w-4" /> Create a Domain</button>
+      </section>
+    </div>
+  </div>;
+
   const footerSummary = (() => {
     const insightCount = designCards.filter((view) => view.decision?.choice !== 'rejected').length;
     const counted = [
@@ -2529,6 +2540,7 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
     if (counted) return counted;
     if (insightFailed) return 'Suggestions did not finish';
     if (retrievalError) return 'Could not search your notes';
+    if (requiresDomain) return 'Choose a Domain for this note';
     return retrieval ? 'Nothing from your notes' : 'Not searched yet';
   })();
 
@@ -2890,7 +2902,7 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
             </>}
           </div>
           {/* Room at the bottom so the end of the note can scroll above the bar or the open sheet. */}
-          <div className={`min-h-0 flex-1 overflow-y-auto px-4 pt-14 sm:px-12 sm:pt-12 xl:px-[8%] ${sheetMode && summaryOpen ? 'pb-[66vh]' : 'pb-24'}`}>
+          <div className={`min-h-0 flex-1 overflow-y-auto px-4 pt-14 sm:px-12 sm:pt-12 xl:px-[8%] ${sheetMode && summaryOpen ? 'pb-[54vh]' : 'pb-24'}`}>
             {editing ? <div className="mx-auto max-w-3xl"><input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} aria-label="Note title" placeholder={defaultNoteTitle(body) || 'Title (optional)'} className="w-full bg-transparent text-2xl font-semibold outline-none placeholder:font-normal placeholder:text-[#c4c4c6]" /><NoteBodyEditor ref={bodyRef} value={body} onChange={setBody} autoFocus ariaLabel="Note text" onActiveFormatsChange={setActiveFormats} wrapperClassName="mt-10" className="min-h-[520px] w-full bg-transparent text-base leading-[1.7]" /></div> : <article className="relative mx-auto max-w-3xl" onDoubleClick={() => { setEditing(true); requestAnimationFrame(() => bodyRef.current?.focus()); }} onClick={tapToEdit} title={narrowScreen ? undefined : 'Double-click to edit'}>{(title.trim() || body.trim()) && <h1 className="break-words px-2 py-1 text-2xl font-semibold">{plainNoteText(title) || defaultNoteTitle(body)}</h1>}<div className="mt-2 flex flex-wrap gap-x-3 px-2 text-xs text-[#999]" onDoubleClick={(event) => event.stopPropagation()}><NoteDomainPicker category={note.category} muses={muses} saving={saving} onChange={onChangeDomain} showPrefix /><button type="button" onClick={openDate} className="hover:text-[#477bea]">{fullNoteDate(note.created_at)}</button></div>
               {designView ? <div className="mt-9 flex w-full flex-col gap-[18px] px-2 py-2 text-left text-[17px] leading-[1.6] xl:gap-[22px] xl:text-[19px] xl:leading-[1.65]">
                 {noteSections.length ? noteSections.map(renderDesignSection) : <span className="text-left text-base text-[#999]">{narrowScreen ? 'Tap to start writing.' : 'Double-click to start writing.'}</span>}
@@ -2914,11 +2926,12 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
 
         {summaryOpen && designView && <aside id="note-suggestions-panel" aria-label="What works for you" className={sheetMode
           // On a phone the panel is a sheet over the lower part of the note.
-          ? 'absolute inset-x-0 bottom-0 z-20 flex h-[62%] min-h-0 flex-col overflow-hidden rounded-t-[20px] bg-[#F7F7F8] shadow-[0_-10px_30px_rgba(10,10,20,0.18)]'
+          ? `absolute inset-x-0 bottom-0 z-20 flex min-h-0 flex-col overflow-hidden rounded-t-[20px] bg-[#F7F7F8] shadow-[0_-10px_30px_rgba(10,10,20,0.18)] transition-[height] duration-200 ${sheetFull ? 'h-full' : 'h-1/2'}`
           : 'relative flex min-h-0 flex-col overflow-hidden border-l border-[#EEEEF0] bg-[#F7F7F8]'}>
-          {/* The sheet's one control (decided Nov 25): its grey bar lowers it back into the footer on a tap or a swipe. */}
-          {sheetMode && <button type="button" {...tapOrSwipe(closeDesignPanel)} aria-label="Collapse suggestions" title="Collapse" className="flex h-10 shrink-0 select-none items-center justify-center"><span className="h-[5px] w-10 rounded-full bg-[#C9C9CF]" aria-hidden="true" /></button>}
-          {panelNote ? (() => {
+          {/* The sheet's grey bar: drag up for full height, down to go back to half, then into the footer;
+              a tap lowers it into the footer, as before (decided Nov 25; heights Dec 1). */}
+          {sheetMode && <button type="button" {...sheetDrag({ up: () => setSheetFull(true), down: () => (sheetFull ? setSheetFull(false) : closeDesignPanel()), tap: closeDesignPanel })} aria-label={sheetFull ? 'Collapse suggestions' : 'Collapse suggestions, or drag up to see all of it'} aria-expanded={sheetFull} title="Drag up or down" className="flex h-10 shrink-0 cursor-grab select-none items-center justify-center"><span className="h-[5px] w-10 rounded-full bg-[#C9C9CF]" aria-hidden="true" /></button>}
+          {requiresDomain ? orphanDomainPanel : panelNote ? (() => {
             // Arrows step through the notes the open card rests on, each at the words it quoted.
             const cited = activeCard ? citedNotesOf(activeCard) : [];
             const list = cited.some((item) => item.id === panelNote.id) ? cited : [panelNote];
@@ -2987,7 +3000,7 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
         </aside>}
 
         {summaryOpen && !designView && <aside id="note-suggestions-panel" className="relative flex min-h-0 flex-col overflow-hidden bg-[#f7f7f9] xl:border-l xl:border-[#dedede]">
-          {panelNote ? <RelatedNotePanel
+          {requiresDomain ? orphanDomainPanel : panelNote ? <RelatedNotePanel
             note={panelNote}
             relevance={panelRelevance ?? relevanceByNoteId.get(panelNote.id)}
             focusText={panelFocus}
@@ -3034,20 +3047,6 @@ function NoteReadingWorkspace({ note, previousNote, allNotes, sharedNotes = [], 
       </div>
 
       {searchRequest && <KnowledgeSearchOverlay request={searchRequest} notes={allNotes} muses={muses} projects={projects} onClose={() => setSearchRequest(null)} onOpenPage={(project, page) => { setSearchRequest(null); onOpenPage(project, page); }} onOpenNote={(item) => { setSearchRequest(null); onOpenNote(item); }} />}
-      {requiresDomain && <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-labelledby="orphan-domain-title">
-        <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl sm:p-8">
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#edf3ff] text-[#477bea]"><FolderPlus className="h-5 w-5" /></div>
-          <h2 id="orphan-domain-title" className="mt-5 text-xl font-semibold text-[#202020]">Choose a Domain before retrieval</h2>
-          <p className="mt-2 text-sm leading-relaxed text-[#666]">This note is in Orphans. Place it in a real Domain so Ocreda has the right context before finding related notes.</p>
-          {assignableMuses.length > 0 ? <div className="mt-6 max-h-64 space-y-2 overflow-y-auto">
-            {assignableMuses.map((domain) => <button key={domain.title} type="button" disabled={saving} onClick={() => onChangeDomain(domain.title)} className="flex w-full items-start justify-between gap-4 rounded-lg border border-[#dedede] px-4 py-3 text-left hover:border-[#8fb1ff] hover:bg-[#f7f9ff] disabled:opacity-50"><span><span className="block text-sm font-medium text-[#222]">{domain.title}</span>{domain.description && <span className="mt-1 line-clamp-2 block text-xs leading-relaxed text-[#777]">{domain.description}</span>}</span><ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-[#999]" /></button>)}
-          </div> : <p className="mt-6 rounded-lg bg-[#f7f7f9] px-4 py-3 text-sm text-[#666]">Create your first Domain, then this note will be placed there.</p>}
-          <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-            <button type="button" disabled={saving} onClick={() => void leaveWorkspace()} className="rounded-md px-4 py-2 text-sm text-[#666] hover:bg-[#f4f4f4] disabled:opacity-50">Back to notes</button>
-            <button type="button" disabled={saving} onClick={onCreateDomain} className="flex items-center justify-center gap-2 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] disabled:opacity-50"><Plus className="h-4 w-4" /> Create a Domain</button>
-          </div>
-        </div>
-      </div>}
     </div>
     </div>
   );
@@ -3781,6 +3780,33 @@ function tapOrSwipe(action: () => void) {
   };
 }
 
+/**
+ * A sheet's grab bar: a drag up or down, or a tap. The start is kept on the bar
+ * itself, so a re-render in the middle of a drag does not lose it. Like
+ * tapOrSwipe, it swallows the click that follows, which would otherwise land
+ * on whatever the sheet uncovered.
+ */
+function sheetDrag({ up, down, tap }: { up: () => void; down: () => void; tap: () => void }) {
+  return {
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+      event.currentTarget.dataset.dragStart = String(event.clientY);
+      try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* No active pointer to capture. */ }
+    },
+    onPointerUp: (event: React.PointerEvent<HTMLElement>) => {
+      event.preventDefault();
+      const start = Number(event.currentTarget.dataset.dragStart);
+      delete event.currentTarget.dataset.dragStart;
+      const moved = Number.isFinite(start) ? event.clientY - start : 0;
+      const swallow = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation(); };
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      window.setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 400);
+      if (moved < -24) up(); else if (moved > 24) down(); else tap();
+    },
+    onClick: (event: React.MouseEvent) => { if (event.detail === 0) tap(); },
+    style: { touchAction: 'none' } as React.CSSProperties,
+  };
+}
+
 /** Whether the screen is narrower than the note-and-panel layout (Tailwind's xl, 1280px). */
 function useNarrowScreen(): boolean {
   const [narrow, setNarrow] = useState(false);
@@ -4497,6 +4523,8 @@ function NoteEditor({ state, muses, notes, saving, error, onChange, onCreateMuse
   };
 
   const museLabel = cleanCategory(state.muse) ?? ORPHANS_MUSE;
+  // Orphans is always offered for a new note, first (Dec 1), so a note can be left without a Domain on purpose.
+  const domainChoices = [ORPHANS_MUSE, ...muses.map((muse) => muse.title).filter((title) => title.toLowerCase() !== ORPHANS_MUSE.toLowerCase())];
   const relevanceTitle = domainRequired
     ? 'Choose a Domain before finding related notes'
     : draftTooShort
@@ -4516,7 +4544,7 @@ function NoteEditor({ state, muses, notes, saving, error, onChange, onCreateMuse
           <div ref={museMenuRef} className="relative col-span-2 row-start-2 z-40 max-w-full justify-self-center sm:absolute sm:left-1/2 sm:-translate-x-1/2">
             <button type="button" onClick={() => setMuseOpen((value) => !value)} aria-expanded={museOpen} className="flex max-w-[calc(100vw-3rem)] items-center rounded px-2 py-1 text-xs text-[#555] hover:bg-[#f5f5f6] sm:max-w-[40vw]"><span className="shrink-0">Domain:&nbsp;</span><span className="truncate border-b border-[#999]">{museLabel}</span><ChevronDown className="ml-1 h-3.5 w-3.5 shrink-0" /></button>
             {museOpen && <div className="absolute left-1/2 top-8 z-50 w-[285px] -translate-x-1/2 overflow-hidden rounded-lg border border-[#ddd] bg-white py-2 text-left text-[#555] shadow-xl">
-              {muses.map((muse) => <button key={muse.title} type="button" onClick={() => { onChange({ ...state, muse: muse.title }); setMuseOpen(false); }} className="flex w-full items-center justify-between px-5 py-3 text-left text-sm hover:bg-[#f6f6f6] focus:bg-[#f6f6f6] focus:outline-none">{muse.title} {state.muse === muse.title && <Check className="h-4 w-4 text-[#477bea]" />}</button>)}
+              {domainChoices.map((title) => <button key={title} type="button" onClick={() => { onChange({ ...state, muse: title }); setMuseOpen(false); }} className="flex w-full items-center justify-between px-5 py-3 text-left text-sm hover:bg-[#f6f6f6] focus:bg-[#f6f6f6] focus:outline-none">{title} {museLabel.toLowerCase() === title.toLowerCase() && <Check className="h-4 w-4 text-[#477bea]" />}</button>)}
             </div>}
           </div>
           <div className="flex items-center gap-1 justify-self-end text-xs sm:ml-auto">
@@ -4548,7 +4576,7 @@ function NoteEditor({ state, muses, notes, saving, error, onChange, onCreateMuse
           {!domainCapture && <div className="relative ml-auto shrink-0">
             <button type="button" onClick={() => setMuseOpen((value) => !value)} className="flex items-center text-sm"><span className="text-[#477bea]">Domain:</span>&nbsp;<span className="border-b border-[#999]">{museLabel}</span><ChevronDown className="ml-1 h-3.5 w-3.5" /></button>
             {museOpen && <div className="absolute bottom-9 right-0 z-[60] w-[285px] overflow-hidden rounded-lg border border-[#ddd] bg-white py-2 shadow-xl">
-              {muses.map((muse) => <button key={muse.title} type="button" onClick={() => { onChange({ ...state, muse: muse.title }); setMuseOpen(false); }} className="flex w-full items-center justify-between px-5 py-3 text-left text-sm hover:bg-[#f6f6f6]">{muse.title} {state.muse === muse.title && <Check className="h-4 w-4 text-[#477bea]" />}</button>)}
+              {domainChoices.map((title) => <button key={title} type="button" onClick={() => { onChange({ ...state, muse: title }); setMuseOpen(false); }} className="flex w-full items-center justify-between px-5 py-3 text-left text-sm hover:bg-[#f6f6f6]">{title} {museLabel.toLowerCase() === title.toLowerCase() && <Check className="h-4 w-4 text-[#477bea]" />}</button>)}
               <div className="flex items-center gap-2 border-t border-[#eee] px-4 py-2">
                 <Plus className="h-4 w-4 shrink-0 text-[#777]" />
                 <input value={newMuse} onChange={(event) => setNewMuse(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && newMuse.trim()) { event.preventDefault(); onCreateMuse(newMuse); setNewMuse(''); setMuseOpen(false); } }} placeholder="New Domain" className="min-w-0 flex-1 py-1 text-sm outline-none" />
