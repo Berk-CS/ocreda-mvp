@@ -2349,6 +2349,31 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
     return { views, shown, highlights, overlays };
   }, [cards, decisions, displayedBody, editing, incomingDecisions, insightPlacements, noteSections, relationOf, relevanceByNoteId]);
   const { highlights, overlays } = cardLayout;
+  /**
+   * Problems in earlier notes this note solved. The card and its Undo live on
+   * that earlier note; this note keeps only a status under the passage that
+   * answered it, linking there (decided Dec 3).
+   */
+  const solvedElsewhere = useMemo(() => incomingDecisions.filter((decision) => isHandedFrom(decision, note.id)).map((decision) => {
+    const answer = decision.insight.answer?.text ?? '';
+    const span = answer ? findAnchor(displayedBody, answer) : null;
+    const section = (span && noteSections.find((candidate) => span.start >= candidate.start && span.start < candidate.end)) || noteSections[noteSections.length - 1] || null;
+    return { key: `${decision.fromNoteId}:${decision.cardId}`, problemNoteId: decision.fromNoteId, problemText: decision.insight.anchor, sectionId: section?.id ?? null };
+  }), [displayedBody, incomingDecisions, note.id, noteSections]);
+  const renderSolvedElsewhere = (section: NoteSection) => {
+    const here = solvedElsewhere.filter((entry) => entry.sectionId === section.id);
+    if (!here.length) return null;
+    const tone = DESIGN_TONES.solution;
+    return <span className="mt-2 flex flex-wrap gap-1.5">
+      {here.map((entry) => {
+        const problemNote = noteById.get(entry.problemNoteId);
+        const title = problemNote ? noteLabel(problemNote) : 'another note';
+        return <button key={`solved-${entry.key}`} type="button" title={entry.problemText ? `“${entry.problemText}”` : undefined} onClick={(event) => { event.stopPropagation(); showCitedNote(entry.problemNoteId, entry.problemText); }} className="inline-flex max-w-full items-center gap-1 truncate whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[12px] font-medium hover:brightness-95" style={{ background: tone.tint, borderColor: tone.soft, color: tone.ink }}>
+          ✓ Solved a problem in “{title}” ↗
+        </button>;
+      })}
+    </span>;
+  };
 
   useEffect(() => {
     let active = true;
@@ -2699,7 +2724,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
       })}
     </>;
 
-    if (!here.length) return <section key={section.id} id={`note-${section.id}`} aria-label={`Section ${section.index + 1}`} onClick={() => { if (summaryOpen) closeDesignPanel(); setDropCardId(null); }} className="cursor-text scroll-mt-20 pr-5 transition-colors" style={{ color }}>{text}{below}</section>;
+    if (!here.length) return <section key={section.id} id={`note-${section.id}`} aria-label={`Section ${section.index + 1}`} onClick={() => { if (summaryOpen) closeDesignPanel(); setDropCardId(null); }} className="cursor-text scroll-mt-20 pr-5 transition-colors" style={{ color }}>{text}{renderSolvedElsewhere(section)}{below}</section>;
 
     const lead = selected ?? here.find((view) => isPendingCard(view.decision)) ?? here[0];
     // The line and fill take the colour of the card that is open, if any.
@@ -2736,7 +2761,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
         </div>
       </div>
       {dropView && <div className="ml-5"><DesignDrop view={dropView} notesById={noteById} outbound={isOutbound(dropView.item)} onUndo={() => { decide(dropView, designUndoChoice(dropView)); setDropCardId(null); }} onOpenSource={showCitedNote} /></div>}
-      <div className="ml-5">{below}</div>
+      <div className="ml-5">{renderSolvedElsewhere(section)}{below}</div>
     </section>;
   };
 
@@ -3014,7 +3039,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
                 {noteSections.length ? noteSections.map(renderDesignSection) : <span className="text-left text-base text-[#999]">{narrowScreen ? 'Tap to start writing.' : 'Double-click to start writing.'}</span>}
               </div> : <div className="mt-9 w-full rounded-md px-2 py-2 text-left text-base leading-[1.7]">
                 <div className="min-w-0 flex-1 space-y-7">
-                  {noteSections.length ? noteSections.map((section) => <section key={section.id} id={`note-${section.id}`} tabIndex={0} aria-label={`Section ${section.index + 1}`} aria-current={selectedSectionId === section.id ? 'true' : undefined} onClick={() => selectSection(section.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectSection(section.id); } }} className={`cursor-text scroll-mt-20 border-l-[3px] pl-4 outline-none transition hover:border-[#888] focus-visible:ring-2 focus-visible:ring-[#477bea]/30 ${selectedSectionId === section.id ? 'border-[#666]' : 'border-[#d2d2d5]'}`}>{renderSectionContent(section)}</section>) : <span className="text-left text-[#999]">{narrowScreen ? 'Tap to start writing.' : 'Double-click to start writing.'}</span>}
+                  {noteSections.length ? noteSections.map((section) => <section key={section.id} id={`note-${section.id}`} tabIndex={0} aria-label={`Section ${section.index + 1}`} aria-current={selectedSectionId === section.id ? 'true' : undefined} onClick={() => selectSection(section.id)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectSection(section.id); } }} className={`cursor-text scroll-mt-20 border-l-[3px] pl-4 outline-none transition hover:border-[#888] focus-visible:ring-2 focus-visible:ring-[#477bea]/30 ${selectedSectionId === section.id ? 'border-[#666]' : 'border-[#d2d2d5]'}`}>{renderSectionContent(section)}{renderSolvedElsewhere(section)}</section>) : <span className="text-left text-[#999]">{narrowScreen ? 'Tap to start writing.' : 'Double-click to start writing.'}</span>}
                 </div>
               </div>}
             </article>}
