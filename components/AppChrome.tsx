@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
+import LifeGoalOnboarding from './LifeGoalOnboarding';
 
 // '/s/' is a shared link, which opens without an account ('/sharing' does not match it).
 const PUBLIC_PATHS = ['/auth', '/s/'];
@@ -30,5 +31,5 @@ export default function AppChrome({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  return <LifeGoalOnboarding key={user.id} userId={user.id}>{children}</LifeGoalOnboarding>;
 }

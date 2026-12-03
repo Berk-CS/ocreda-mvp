@@ -37,6 +37,7 @@ const {
   inferIdeaKinds,
   EMPTY_CARD_HISTORY,
 } = require('../.relevance-build/relevance.js');
+const { noteWhyPrompt, readNoteWhy, runNoteWhyExperiment } = require('../.relevance-build/note-why-experiment.js');
 
 let passed = 0;
 const pending = [];
@@ -1526,6 +1527,144 @@ test('a search applies the card rules before the insight call and reports them i
   assert.deepStrictEqual(insightSaw, ['b']);
   assert.deepStrictEqual(funnel.dropped_by_rules, { help_for_solution: 1, already_settled: 0, turned_down: 0, onto_shared: 0 });
   assert.strictEqual(funnel.added_solvers, 0);
+});
+
+const contradictionChoice = {
+  note_id: 'morning',
+  kind: 'contradiction',
+  updated_at: '2026-11-24T18:00:00Z',
+  insight: {
+    anchor: 'I work better in the morning',
+    note_ids: ['night'],
+    quotes: [{ note_id: 'night', text: 'I work better at night' }],
+  },
+};
+
+test('resolved contradiction history uses the selected side or the saved explanation', () => {
+  const history = readCardHistory([
+    { ...contradictionChoice, choice: 'today' },
+    { ...contradictionChoice, choice: 'earlier' },
+    { ...contradictionChoice, choice: 'both', text: 'Mornings for writing and nights for editing' },
+    { ...contradictionChoice, choice: 'both' },
+    { ...contradictionChoice, choice: 'rejected' },
+  ]);
+  assert.deepStrictEqual(history.resolved.map((item) => item.stance), [
+    'I work better in the morning',
+    'I work better at night',
+    'Mornings for writing and nights for editing',
+  ]);
+  assert.strictEqual(history.resolved[0].decidedAt, contradictionChoice.updated_at);
+});
+
+test('an earlier contradiction choice uses the quoted side that the card offered', () => {
+  const history = readCardHistory([{
+    ...contradictionChoice,
+    choice: 'earlier',
+    insight: { ...contradictionChoice.insight, note_ids: ['another-supporting-note', 'night'] },
+  }]);
+  assert.strictEqual(history.resolved[0].stance, 'I work better at night');
+});
+
+test('a new draft opposing a saved decision gets a grounded, dated insight', async () => {
+  const draft = 'I work better at night and plan to write then.';
+  const notes = [note('morning'), note('night')];
+  const history = readCardHistory([{ ...contradictionChoice, choice: 'today' }]);
+  const out = await searchRelevance({
+    draft, notes, history, agentCount: 1, concurrency: 1, isRetryable: () => false,
+    generate: async (prompt) => {
+      assert.match(prompt, /Saved contradiction decisions.*I work better in the morning/);
+      return JSON.stringify({ results: [{ note_id: 'morning', level: 5, relation_type: 'contradicts', explanation: 'The new stance conflicts with the saved one.' }] });
+    },
+    findInsight: (results, sections) => findInsight({
+      draft, notes, results, sections, history, context: { domain: null, goal: null }, excludeNoteId: null,
+      generate: async (prompt) => {
+        assert.match(prompt, /decision_conflicts/);
+        return JSON.stringify({ decision_conflicts: [{ index: 0, anchor: 'I work better at night' }] });
+      },
+    }),
+  });
+  const [card] = out.insight.insights;
+  assert.strictEqual(card.kind, 'pattern');
+  assert.strictEqual(card.decision_reminder, true);
+  assert.strictEqual(card.anchor, 'I work better at night');
+  assert.strictEqual(card.action, 'You decided “I work better in the morning” on Nov 24, 2026.');
+  assert.deepStrictEqual(card.note_ids, ['morning']);
+});
+
+test('decision reminders reject unknown decisions, invented passages, and verbatim agreement', async () => {
+  const draft = 'I work better in the morning.';
+  const history = readCardHistory([{ ...contradictionChoice, choice: 'today' }]);
+  for (const conflict of [
+    { index: 0, anchor: 'I never work in the morning' },
+    { index: 8, anchor: 'I work better in the morning' },
+    { index: 0, anchor: 'I work better in the morning' },
+  ]) {
+    const out = await findInsight({
+      draft, notes: [note('morning')], results: [hit('morning', 0.9)], history,
+      context: { domain: null, goal: null }, excludeNoteId: null,
+      generate: async () => JSON.stringify({ decision_conflicts: [conflict] }),
+    });
+    assert.deepStrictEqual(out.insights, []);
+  }
+});
+
+test('the note why is a short, optional inference scoped to the draft and its context', () => {
+  assert.match(noteWhyPrompt('The intro is too dense.', 'Write a book', { domain: 'Writing', goal: 'Finish the draft' }), /"life_goal":"Write a book"/);
+  assert.strictEqual(readNoteWhy('```json\n{"why":"  Find a clearer introduction.  "}\n```'), 'Find a clearer introduction.');
+  assert.strictEqual(readNoteWhy('{"why":null}'), undefined);
+  assert.strictEqual(readNoteWhy('not JSON'), undefined);
+  assert.strictEqual(readNoteWhy(JSON.stringify({ why: 'x'.repeat(301) })), undefined);
+});
+
+test('both arms search the same notes and ideas, and only A gets the inferred why', async () => {
+  const draft = 'The book introduction is too dense. I need a clearer opening.';
+  const notes = [note('common'), note('example'), note('structure')];
+  const sections = wholeDraftSection(draft);
+  const why = 'The writer is looking for a concrete way to simplify the opening.';
+  const lifeGoal = 'Write a book';
+  for (const variant of ['A', 'B']) {
+    const prompts = [];
+    const { outcome, comparison } = await runNoteWhyExperiment({
+      lifeGoal, why, variant,
+      run: (purpose) => searchRelevance({
+        draft, notes, goal: 'Finish the draft', purpose, findSections: async () => sections,
+        agentCount: 1, concurrency: 1, isRetryable: () => false,
+        generate: async (prompt) => {
+          prompts.push(prompt);
+          const ids = ['common', prompt.includes('"inferred_note_why"') ? 'example' : 'structure'];
+          return JSON.stringify({ results: ids.map((note_id) => ({ note_id, level: 4, relation_type: 'helps', explanation: 'This offers a way to improve the opening.' })) });
+        },
+      }),
+    });
+    assert.strictEqual(prompts.length, 2);
+    for (const prompt of prompts) {
+      for (const n of notes) assert.ok(prompt.includes(`ID: ${n.id}`));
+      assert.ok(prompt.includes(draft));
+      assert.ok(prompt.includes(lifeGoal));
+      assert.ok(prompt.includes('Finish the draft'));
+    }
+    assert.strictEqual(prompts[variant === 'A' ? 0 : 1].includes(why), true);
+    assert.strictEqual(prompts[variant === 'B' ? 0 : 1].includes(why), false);
+    assert.deepStrictEqual(comparison, { variant, aMatches: 2, bMatches: 2, overlap: 1 });
+    assert.deepStrictEqual(outcome.results.map((row) => row.note_id), ['common', variant === 'A' ? 'example' : 'structure']);
+  }
+});
+
+test('unclear why or incomplete coverage stays out of the comparison', async () => {
+  const baseline = { notesSearched: 2, notesTotal: 2, results: [] };
+  let calls = 0;
+  const unclear = await runNoteWhyExperiment({
+    lifeGoal: 'Write a book', variant: 'A',
+    run: async (purpose) => { calls++; assert.strictEqual(purpose.noteWhy, undefined); return baseline; },
+  });
+  assert.strictEqual(calls, 1);
+  assert.strictEqual(unclear.comparison, undefined);
+  const incomplete = await runNoteWhyExperiment({
+    lifeGoal: 'Write a book', why: 'Find a new introduction.', variant: 'A',
+    run: async (purpose) => purpose.noteWhy ? { ...baseline, notesSearched: 1 } : baseline,
+  });
+  assert.strictEqual(incomplete.outcome, baseline);
+  assert.strictEqual(incomplete.comparison, undefined);
 });
 
 run();

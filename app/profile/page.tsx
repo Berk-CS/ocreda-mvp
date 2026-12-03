@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Navigation from '@/components/Navigation';
 import SidebarMain from '@/components/SidebarMain';
+import LifeGoalProfileSection from '@/components/LifeGoalProfileSection';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { useTheme, ThemePreference } from '@/lib/theme-context';
@@ -256,6 +257,8 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
+
+          <LifeGoalProfileSection key={user.id} userId={user.id} />
 
           <div className="bg-card border border-border rounded-2xl p-6 mb-4 shadow-sm">
             <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-4">Appearance</h2>

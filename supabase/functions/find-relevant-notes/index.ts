@@ -13,6 +13,7 @@ import {
   type TokenUsage,
 } from "../_shared/gemini.ts";
 import { recordUsageInBackground, type UsageStatus } from "../_shared/usage.ts";
+import { noteWhyPrompt, readNoteWhy, runNoteWhyExperiment } from "../_shared/note-why-experiment.ts";
 import {
   findDraftSections,
   findInsight,
@@ -35,6 +36,7 @@ import {
   type InsightOutcome,
   type NoteLike,
   type RelevanceResult,
+  type RetrievalPurpose,
 } from "../_shared/relevance.ts";
 
 const MAX_NOTES = 1000;
@@ -122,8 +124,8 @@ function logUsage(usage: TokenUsage, notesTotal: number, sectionsTotal: number, 
 async function loadCardHistory(supabase: ReturnType<typeof createClient>): Promise<CardHistory> {
   const { data, error } = await supabase
     .from("note_card_decisions")
-    .select("note_id, target_note_id, choice, kind, direction:insight->>direction, note_ids:insight->note_ids, anchor:insight->>anchor, problem:insight->problem, answer:insight->answer, quotes:insight->quotes, action:insight->>action")
-    .in("choice", ["solved", "helped", "rejected"])
+    .select("note_id, target_note_id, choice, kind, text, updated_at, direction:insight->>direction, note_ids:insight->note_ids, anchor:insight->>anchor, problem:insight->problem, answer:insight->>answer, quotes:insight->quotes, action:insight->>action")
+    .in("choice", ["solved", "helped", "rejected", "today", "earlier", "both"])
     .order("updated_at", { ascending: false })
     .limit(MAX_CARD_HISTORY_ROWS);
   if (error) {
@@ -135,6 +137,8 @@ async function loadCardHistory(supabase: ReturnType<typeof createClient>): Promi
     target_note_id: row.target_note_id,
     choice: row.choice,
     kind: row.kind,
+    text: row.text,
+    updated_at: row.updated_at,
     insight: {
       direction: row.direction,
       note_ids: row.note_ids,
@@ -160,6 +164,7 @@ async function findMatchInsight(
   usage: TokenUsage,
   model: string,
   signal?: AbortSignal,
+  purpose?: RetrievalPurpose,
 ): Promise<InsightOutcome> {
   try {
     return await findInsight({
@@ -170,6 +175,7 @@ async function findMatchInsight(
       sections,
       excludeNoteId,
       history,
+      purpose,
       generate: async (prompt) => {
         const { text, truncated, usage: callUsage } = await generateWithGeminiResult(
           INSIGHT_SYSTEM_PROMPT,
@@ -354,12 +360,13 @@ Deno.serve(async (req: Request) => {
     const history = await historyLoad;
     const startedAt = Date.now();
     // Kept per step so the admin page can show where a search's cost went.
-    const usage = { split: emptyTokenUsage(), agents: emptyTokenUsage(), insight: emptyTokenUsage(), summary: emptyTokenUsage() };
+    const usage = { split: emptyTokenUsage(), agents: emptyTokenUsage(), insight: emptyTokenUsage(), summary: emptyTokenUsage(), why: emptyTokenUsage() };
+    let experiment = false;
     // Logged and recorded once, however the search ends, including when the
     // person leaves the note: the calls made before that were still paid for.
     const settle = (status: UsageStatus) => {
       logUsage(sumTokenUsage(Object.values(usage)), notes.length, sectionsTotal, startedAt, goalContext, tier);
-      recordUsageInBackground({ userId, feature: "find-relevant-notes", billedBy: "openrouter", model, tier, steps: usage, status, startedAt });
+      recordUsageInBackground({ userId, feature: experiment ? "note-why-experiment" : "find-relevant-notes", billedBy: "openrouter", model, tier, steps: usage, status, startedAt });
     };
     // The whole draft goes to every agent, however long: cutting its middle
     // would hide the ideas there from the search.
@@ -426,6 +433,69 @@ Deno.serve(async (req: Request) => {
         }
       },
     };
+
+    const participants = (Deno.env.get("NOTE_WHY_EXPERIMENT_USERS") ?? "").split(",").map((id) => id.trim());
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!samples && excludeNoteId && goalContext.domain && serviceKey && participants.includes(userId)) {
+      const settings = await supabase.from("user_settings").select("life_goal").eq("user_id", userId).maybeSingle();
+      const lifeGoal = typeof settings.data?.life_goal === "string" ? settings.data.life_goal.trim() : "";
+      if (lifeGoal) {
+        experiment = true;
+        try {
+          const variant = crypto.getRandomValues(new Uint8Array(1))[0] % 2 === 0 ? "A" : "B";
+          const preparedSections = findSections(draft, req.signal);
+          let why: string | undefined;
+          try {
+            const reply = await generateWithGeminiResult(
+              "You infer what the writer is trying to accomplish. Respond only with a JSON object.",
+              [{ role: "user", content: noteWhyPrompt(draft, lifeGoal, goalContext) }],
+              apiKey,
+              model,
+              { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 2000 },
+              req.signal,
+            );
+            addTokenUsage(usage.why, reply.usage);
+            if (!reply.truncated) why = readNoteWhy(reply.text);
+          } catch {
+            // No usable inference means no paired observation.
+          }
+          const { outcome, comparison } = await runNoteWhyExperiment({
+            lifeGoal, why, variant,
+            run: (purpose) => searchRelevance({
+              ...searchOptions,
+              purpose,
+              findSections: () => preparedSections,
+              findInsight: (results, sections, signal) =>
+                findMatchInsight(draft, goalContext, notes, results, sections, excludeNoteId, history, apiKey, usage.insight, model, signal, purpose),
+              signal: req.signal,
+            }),
+          });
+          if (outcome.notesSearched === 0) {
+            settle("failed");
+            return json({ error: "Relevance search is unavailable right now. Please try again." }, 502);
+          }
+          let runId: string | undefined;
+          if (comparison && !req.signal.aborted) {
+            try {
+              const service = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+              const { data, error } = await service.from("note_why_experiments").insert({
+                user_id: userId, shown_variant: comparison.variant, a_matches: comparison.aMatches,
+                b_matches: comparison.bMatches, overlap: comparison.overlap,
+              }).select("id").single();
+              if (error) console.error("note-why experiment recording failed:", error.code);
+              else runId = data.id;
+            } catch {
+              console.error("note-why experiment recording failed");
+            }
+          }
+          settle("ok");
+          return json({ ...searchResponseFields(outcome), ...(runId ? { note_why_run_id: runId } : {}) });
+        } catch (error) {
+          settle(error instanceof SearchCancelledError ? "cancelled" : "failed");
+          throw error;
+        }
+      }
+    }
 
     // Callers that ask for it get progress as each agent finishes. Anyone who
     // doesn't still gets the single JSON response below.

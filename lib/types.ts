@@ -130,6 +130,7 @@ export interface InsightEvidence {
 }
 
 export interface NoteInsight {
+  decision_reminder?: boolean;
   /** Verbatim passage of the searched text the insight is about. Empty when none could be matched. */
   anchor: string;
   intent: InsightIntent;
@@ -221,6 +222,7 @@ export interface DomainGoal {
 }
 
 export interface RelevantNotesResponse {
+  note_why_run_id?: string;
   results: RelevanceResult[];
   coverage: RelevanceCoverage;
   /** The searched text's ideas. Missing from similarity search and from servers that predate sections. */
