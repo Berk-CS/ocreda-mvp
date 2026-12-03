@@ -968,7 +968,7 @@ export default function OcredaHome() {
       const orphanTitle = importDomainMap.get(ORPHANS_MUSE.toLowerCase())?.title ?? ORPHANS_MUSE;
       const inputs = drafts.map((draft) => {
         const rawText = prepareImportedNoteText(draft.rawText);
-        return { rawText, category: orphanTitle };
+        return { rawText, category: orphanTitle, createdAt: draft.writtenAt };
       });
       const imported = await importNotes(
         inputs,
