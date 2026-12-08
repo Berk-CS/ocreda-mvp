@@ -4,6 +4,7 @@ import { NoteBodyEditor, type NoteBodyEditorHandle, type NoteFormat } from '@/co
 import { inlineRuns, LINE_MARKER, plainNoteText, previewNoteText, stripInlineMarkdown, type InlineRun } from '@/lib/note-markdown';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bold, Check, CheckSquare, ChevronDown, ChevronUp, History, Pencil, ChevronLeft, ChevronRight, ExternalLink, Filter, FolderPlus, Grid2X2, Italic, Layers3, List, ListOrdered, Loader as Loader2, Mic, MoreHorizontal, PanelRightOpen, Pin, Plus, RefreshCw, Rows3, ScanSearch, Search, Share2, Trash2, Upload, X } from 'lucide-react';
 import type { RelevanceProgress } from '@/lib/types';
@@ -23,7 +24,6 @@ import { defaultNoteTitle, findAnchor, readNoteTitle, RELATED_NOTES_PAGE_SIZE, s
 import { getAiMode, useAiMode } from '@/lib/ai-mode';
 import { setSampleMode, useSampleMode, workspaceScope } from '@/lib/sample-mode';
 import { isSampleGuide, loadSampleVault, SampleVault } from '@/lib/sample-vault';
-import { copyNotesToPublic } from '@/lib/sharing-api';
 import { listVaults, removeVault, setVaultInRetrieval, Vault } from '@/lib/vaults-api';
 import { FeedbackButton } from '@/components/FeedbackButton';
 import { recordNoteWhyEngagement } from '@/lib/note-why-engagement';
@@ -331,6 +331,7 @@ function OcredaMark({ className = '' }: { className?: string }) {
 
 export default function OcredaHome() {
   const { user } = useAuth();
+  const router = useRouter();
   const sampleMode = useSampleMode(user?.id);
   // Domains, their notes, pins and projects are stored apart for the sample
   // vault, so the two sets never mix.
@@ -339,7 +340,6 @@ export default function OcredaHome() {
   // Which workspace the notes in state belong to, while a switch is loading.
   const [notesScope, setNotesScope] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
-  const [shareNotice, setShareNotice] = useState('');
   const loadRequestRef = useRef(0);
   const [museMeta, setMuseMeta] = useState<MuseMeta[]>([]);
   const [pinnedMuseTitles, setPinnedMuseTitles] = useState<string[]>([]);
@@ -831,16 +831,15 @@ export default function OcredaHome() {
     finally { setSaving(false); }
   };
 
-  /** Copies a note's text into the public notes; a link is made from there. */
+  /**
+   * Opens the sharing page with these notes already selected, so a link can be
+   * made from there. Nothing is shared until the person makes the link.
+   */
   const shareNotes = async (shared: Note[]) => {
-    if (!shared.length) return;
+    const shareable = shared.filter((note) => !note.is_sample && !note.vault_id);
+    if (!shareable.length) { setError('These notes cannot be shared.'); return; }
     setError('');
-    try {
-      await copyNotesToPublic(shared);
-      setShareNotice(shared.length === 1
-        ? `“${splitNote(shared[0]).title || 'This note'}” is in your public notes.`
-        : `${shared.length} notes are in your public notes.`);
-    } catch (err) { setError(safeErrorMessage(err, 'Unable to copy to your public notes.')); }
+    router.push(`/sharing?select=${shareable.map((note) => note.id).join(',')}`);
   };
   const shareNote = (note: Note) => shareNotes([note]);
 
@@ -1036,7 +1035,6 @@ export default function OcredaHome() {
       </section>
       {workspaceNote && <NoteReadingWorkspace key={newNoteOnScreen ? newNoteOnScreen.key : workspaceNote.id} note={workspaceNote} isNew={Boolean(newNoteOnScreen)} startDictating={Boolean(newNoteOnScreen?.dictate)} previousNote={previousNote} allNotes={notes} sharedNotes={sharedNotes} hasSearchableShared={hasSearchableShared} muses={muses} projects={projects} saving={saving} userId={scope ?? 'local'} initialRetrievalMode={activeNoteRetrievalMode} autoSearch={newNoteOnScreen ? false : activeNoteAutoSearch} onClose={() => { setActiveNoteId(null); setPreviousNoteId(null); setNewNote(null); }} onReturnToPrevious={() => { if (previousNote) { setNewNote(null); setActiveNoteAutoSearch(false); setActiveNoteId(previousNote.id); setPreviousNoteId(null); } }} onAddNote={() => openNewNote(cleanCategory(workspaceNote.category) ?? ORPHANS_MUSE)} onOpenNote={(note, autoSearch) => openExistingNote(note, autoSearch, workspaceIsDraft ? null : workspaceNote.id)} onOpenPage={(project, page) => { setActiveNoteId(null); setPreviousNoteId(null); setNewNote(null); setActiveProjectId(project.id); setActivePageId(page.id); }} onUpdate={updateReadingNote} onChangeDomain={(category) => { if (workspaceIsDraft) setNewNote((current) => current ? { ...current, draft: { ...current.draft, category } } : current); else void changeReadingNoteDomain(workspaceNote.id, category); }} onCreateDomain={() => setMuseEditor({ originalTitle: null, title: '', description: '' })} onDelete={async (note) => { if (workspaceIsDraft) { setNewNote(null); return; } await removeReadingNote(note); if (newNote?.createdId === note.id) setNewNote(null); }} onShare={async (note) => { if (workspaceIsDraft) { setError('Write something before sharing.'); return; } await shareNote(note); }} onSetDomainGoal={setDomainGoal} onImport={() => { setActiveNoteId(null); setPreviousNoteId(null); setNewNote(null); setImportError(''); setImportOpen(true); }} />}
       {activeSharedNote && <SharedNoteView note={activeSharedNote} vault={vaults.find((vault) => vault.id === activeSharedNote.vault_id) ?? null} onClose={() => setActiveSharedNoteId(null)} />}
-      {shareNotice && <div role="status" aria-live="polite" className="fixed bottom-5 left-1/2 z-[95] flex max-w-[90vw] -translate-x-1/2 items-center gap-3 rounded-lg bg-[#202020] px-4 py-3 text-sm text-white shadow-xl"><span>{shareNotice}</span><Link href="/sharing" className="shrink-0 font-medium text-[#a8c4ff] hover:underline">Make a link</Link><button type="button" onClick={() => setShareNotice('')} aria-label="Dismiss"><X className="h-4 w-4" /></button></div>}
       {museEditor && <MuseEditor state={museEditor} saving={saving} error={error} onChange={setMuseEditor} onClose={() => { setMuseEditor(null); setError(''); }} onSave={() => void saveMuse()} />}
       {projectEditor && <ProjectEditor state={projectEditor} error={error} onChange={setProjectEditor} onClose={() => { setProjectEditor(null); setError(''); }} onSave={saveProject} />}
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
@@ -1591,7 +1589,7 @@ function MuseSelector({ muses, notesByMuse, selected, busy, onClose, onSave, onC
 function MuseDetail({ title, notes, muses, isUnsorted, busy, onClose, onAddNote, onOpenNote, onEdit, onDelete, onShare, onMoveNotes }: {
   title: string; notes: Note[]; muses: MuseMeta[]; isUnsorted: boolean; busy: boolean; onClose: () => void; onAddNote: () => void;
   onOpenNote: (note: Note) => void; onEdit: () => void; onDelete: () => void;
-  /** Copies every note here into the public notes. Left out where sharing does not apply. */
+  /** Shares every note here: opens sharing with them selected. Left out where sharing does not apply. */
   onShare?: () => void;
   /** Moves several notes to another Domain at once; true once saved. */
   onMoveNotes: (noteIds: string[], domain: string) => Promise<boolean>;
@@ -1648,7 +1646,7 @@ function MuseDetail({ title, notes, muses, isUnsorted, busy, onClose, onAddNote,
       <section className="relative min-h-0 flex-1 overflow-y-auto rounded-[28px] bg-white px-5 pb-28 pt-9 shadow-[0_14px_40px_rgba(0,0,0,0.12)] sm:px-10 lg:px-16">
       <p className="text-center text-sm font-normal text-[#b2b2b7]">{visibleNotes.length} {visibleNotes.length === 1 ? 'entry' : 'entries'}</p>
       {searchOpen && <label className="mx-auto mt-6 flex h-11 w-full max-w-md items-center rounded-xl bg-[#f7f7f9] px-4 shadow-sm"><Search className="mr-3 h-4 w-4 text-[#aaa]" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder={`Search ${title}`} className="min-w-0 flex-1 bg-transparent text-sm text-[#222] outline-none placeholder:text-[#aaa]" /></label>}
-      {!isUnsorted && <div className="absolute right-5 top-4 sm:right-8"><button type="button" onClick={() => setMenuOpen((value) => !value)} aria-label="Domain options" aria-expanded={menuOpen} className="flex h-10 w-10 items-center justify-center rounded-md text-[#222] hover:bg-[#f4f4f4]"><MoreHorizontal className="h-5 w-5" /></button>{menuOpen && <div className="absolute right-0 top-11 z-10 w-60 overflow-hidden rounded-lg border border-[#ddd] bg-white py-1 text-sm shadow-xl"><button type="button" onClick={() => { setMenuOpen(false); onEdit(); }} className="block w-full px-4 py-2.5 text-left hover:bg-[#f5f5f5]">Edit Domain</button>{onShare && notes.length > 0 && <button type="button" disabled={busy} onClick={() => { setMenuOpen(false); onShare(); }} className="block w-full px-4 py-2.5 text-left hover:bg-[#f5f5f5]">Copy all {notes.length} to public notes</button>}<button type="button" disabled={busy} onClick={() => { setMenuOpen(false); onDelete(); }} className="block w-full px-4 py-2.5 text-left text-red-600 hover:bg-red-50">Delete Domain</button></div>}</div>}
+      {!isUnsorted && <div className="absolute right-5 top-4 sm:right-8"><button type="button" onClick={() => setMenuOpen((value) => !value)} aria-label="Domain options" aria-expanded={menuOpen} className="flex h-10 w-10 items-center justify-center rounded-md text-[#222] hover:bg-[#f4f4f4]"><MoreHorizontal className="h-5 w-5" /></button>{menuOpen && <div className="absolute right-0 top-11 z-10 w-60 overflow-hidden rounded-lg border border-[#ddd] bg-white py-1 text-sm shadow-xl"><button type="button" onClick={() => { setMenuOpen(false); onEdit(); }} className="block w-full px-4 py-2.5 text-left hover:bg-[#f5f5f5]">Edit Domain</button>{onShare && notes.length > 0 && <button type="button" disabled={busy} onClick={() => { setMenuOpen(false); onShare(); }} className="block w-full px-4 py-2.5 text-left hover:bg-[#f5f5f5]">Share all {notes.length} notes</button>}<button type="button" disabled={busy} onClick={() => { setMenuOpen(false); onDelete(); }} className="block w-full px-4 py-2.5 text-left text-red-600 hover:bg-red-50">Delete Domain</button></div>}</div>}
       <div className={`mx-auto mt-14 grid max-w-[1510px] grid-cols-1 gap-8 sm:grid-cols-2 lg:gap-x-12 lg:gap-y-10 ${compact ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
         {visibleNotes.map((note) => { const content = splitNote(note); const isPicked = selecting && selected.has(note.id); return <button key={note.id} type="button" onClick={() => (selecting ? togglePicked(note.id) : onOpenNote(note))} title={content.title || undefined} {...(selecting ? { 'aria-pressed': isPicked } : {})} className={`relative flex h-[360px] min-w-0 flex-col overflow-hidden rounded-lg border bg-white p-7 text-left shadow-[0_2px_8px_rgba(0,0,0,0.1)] transition hover:-translate-y-0.5 hover:border-[#7ca2ff] hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] ${isPicked ? 'border-[#477bea] ring-2 ring-[#477bea]/40' : 'border-[#e3e3e5]'}`}>{selecting && <span aria-hidden="true" className={`absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-full border-2 ${isPicked ? 'border-[#477bea] bg-[#477bea] text-white' : 'border-[#c9c9cf] bg-white'}`}>{isPicked && <Check className="h-4 w-4" />}</span>}{content.hasTitle && <strong className="line-clamp-2 shrink-0 text-base leading-snug text-[#151515]">{defaultNoteTitle(content.title)}</strong>}<span className="mt-4 block min-h-0 flex-1 overflow-hidden"><span className="line-clamp-[8] whitespace-pre-wrap text-[15px] leading-[1.55] text-[#777]">{content.body ? previewNoteText(content.body) : notePreview(note)}</span></span><span className="mt-4 shrink-0 text-right text-xs text-[#aaa]">{formatDate(note.created_at)}</span></button>; })}
       </div>
@@ -1964,7 +1962,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
   onClose: () => void; onReturnToPrevious: () => void; onAddNote: () => void; onOpenNote: (note: Note, autoSearch?: boolean) => void; onOpenPage: (project: CortexProject, page: ProjectPage) => void;
   onUpdate: (noteId: string, rawText: string) => Promise<void>; onChangeDomain: (category: string | null) => void; onCreateDomain: () => void; onDelete: (note: Note) => Promise<void>;
   onSetDomainGoal: (domainTitle: string, goal: string) => void;
-  /** Copies the note into the person's public notes, to share by link. */
+  /** Shares the note: opens sharing with it selected, ready to make a link. */
   onShare: (note: Note) => Promise<void>;
 }) {
   const initial = splitNote(note);
@@ -3012,7 +3010,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           <button type="button" disabled={!newerNote} onClick={() => newerNote && void leaveWorkspace(newerNote, false)} aria-label="Newer note" title="Newer note" className="hidden h-9 w-9 items-center justify-center rounded-md hover:bg-[#f4f4f4] disabled:opacity-25 sm:flex"><ChevronLeft className="h-4 w-4" /></button>
           <button type="button" disabled={!olderNote} onClick={() => olderNote && void leaveWorkspace(olderNote, false)} aria-label="Older note" title="Older note" className="hidden h-9 w-9 items-center justify-center rounded-md hover:bg-[#f4f4f4] disabled:opacity-25 sm:flex"><ChevronRight className="h-4 w-4" /></button>
           <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-label="Note options" aria-expanded={menuOpen} className="flex h-10 w-10 items-center justify-center rounded-md hover:bg-[#f4f4f4] sm:h-9 sm:w-9"><MoreHorizontal className="h-5 w-5" /></button>
-          {menuOpen && <div className="absolute right-0 top-11 z-30 w-56 overflow-hidden rounded-lg border border-[#ddd] bg-white py-1 text-sm shadow-xl"><button type="button" onClick={switchSuggestionsView} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Layers3 className="h-4 w-4" /> {designView ? 'Classic suggestions view' : 'New suggestions view'}</button>{!note.is_sample && <button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onShare(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Share2 className="h-4 w-4" /> Copy to public notes</button>}<button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onDelete(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /> Delete note</button></div>}
+          {menuOpen && <div className="absolute right-0 top-11 z-30 w-56 overflow-hidden rounded-lg border border-[#ddd] bg-white py-1 text-sm shadow-xl"><button type="button" onClick={switchSuggestionsView} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Layers3 className="h-4 w-4" /> {designView ? 'Classic suggestions view' : 'New suggestions view'}</button>{!note.is_sample && <button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onShare(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Share2 className="h-4 w-4" /> Share</button>}<button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onDelete(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /> Delete note</button></div>}
         </div>
       </header>
 
