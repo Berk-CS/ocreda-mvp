@@ -2,12 +2,12 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, Copy, Link2, Loader as Loader2, Plus } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Copy, Link2, Loader as Loader2, Plus, Trash2 } from 'lucide-react';
 import ShareNotePicker from '@/components/ShareNotePicker';
 import { useAuth } from '@/lib/auth-context';
 import { Note } from '@/lib/types';
 import {
-  createShareLink, listShareLinkNotes, listShareLinks, revokeShareLink, ShareLink, ShareLinkNote, shareUrl,
+  createShareLink, deleteShareLink, listShareLinkNotes, listShareLinks, revokeShareLink, ShareLink, ShareLinkNote, shareUrl,
 } from '@/lib/sharing-api';
 
 /**
@@ -115,6 +115,20 @@ export default function SharingPage() {
     }, 'Unable to turn off this link.').catch(() => { /* Shown above the list. */ });
   };
 
+  /** Takes a link away for good. A link still working stops working with it. */
+  const remove = (link: ShareLink) => {
+    if (!confirm(link.revokedAt
+      ? 'Delete this link? It is already turned off, and this takes it off the list for good.'
+      : 'Delete this link? It will stop working for everyone and leave this list for good. Notes people already added to their own account stay theirs.')) return;
+    void run(async () => {
+      await deleteShareLink(link.id);
+      if (openLinkId === link.id) setOpenLinkId(null);
+      setLinkNotes((current) => { const next = { ...current }; delete next[link.id]; return next; });
+      await load();
+      setNotice('That link is deleted and no longer works.');
+    }, 'Unable to delete this link.').catch(() => { /* Shown above the list. */ });
+  };
+
   /** Opens a link up to show what it shares, reading its notes the first time. */
   const toggleLink = async (link: ShareLink) => {
     if (openLinkId === link.id) { setOpenLinkId(null); return; }
@@ -189,6 +203,7 @@ export default function SharingPage() {
                     <button type="button" onClick={() => void copyLinkFromList(link.token)} className="inline-flex items-center gap-1.5 rounded-md border border-[#dedede] px-3 py-1.5 text-xs hover:border-[#adc3ff] hover:text-[#477bea]">{copiedToken === link.token ? <><Check className="h-3.5 w-3.5" aria-hidden />Copied</> : <><Copy className="h-3.5 w-3.5" aria-hidden />Copy link</>}</button>
                     <Link href={`/s/${link.token}`} className="rounded-md border border-[#dedede] px-3 py-1.5 text-xs hover:border-[#adc3ff] hover:text-[#477bea]">Open</Link>
                     <button type="button" disabled={busy} onClick={() => revoke(link)} className="rounded-md px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50">Turn off</button>
+                    <button type="button" disabled={busy} onClick={() => remove(link)} aria-label={`Delete the link made ${formatDate(link.createdAt)}`} title="Delete this link" className="flex h-8 w-8 items-center justify-center rounded-md text-red-600 hover:bg-red-50 disabled:opacity-50"><Trash2 className="h-4 w-4" /></button>
                   </div>
                   <input readOnly value={typeof window === 'undefined' ? '' : shareUrl(link.token)} onFocus={(event) => event.currentTarget.select()} aria-label="Link address" className="mt-3 w-full rounded-md border border-[#ececef] bg-[#fafafb] px-3 py-2 text-xs text-[#555] outline-none focus:border-[#adc3ff]" />
                   {openLinkId === link.id && linkBody(link)}
@@ -201,7 +216,12 @@ export default function SharingPage() {
             <details className="mt-6">
               <summary className="cursor-pointer text-sm text-[#777] hover:text-[#333]">{revokedLinks.length} turned off</summary>
               <ul className="mt-3 space-y-1.5">
-                {revokedLinks.map((link) => <li key={link.id} className="text-sm text-[#9a9aa3]">{link.noteCount} {link.noteCount === 1 ? 'note' : 'notes'} · made {formatDate(link.createdAt)} · turned off {formatDate(link.revokedAt!)}</li>)}
+                {revokedLinks.map((link) => (
+                  <li key={link.id} className="flex items-center gap-2 text-sm text-[#9a9aa3]">
+                    <span className="min-w-0 flex-1 truncate">{link.noteCount} {link.noteCount === 1 ? 'note' : 'notes'} · made {formatDate(link.createdAt)} · turned off {formatDate(link.revokedAt!)}</span>
+                    <button type="button" disabled={busy} onClick={() => remove(link)} aria-label={`Delete the link made ${formatDate(link.createdAt)}`} title="Delete this link" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-red-600 hover:bg-red-50 disabled:opacity-50"><Trash2 className="h-4 w-4" /></button>
+                  </li>
+                ))}
               </ul>
             </details>
           )}

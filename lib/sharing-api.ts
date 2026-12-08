@@ -147,6 +147,20 @@ export async function listShareLinkNotes(linkId: string): Promise<ShareLinkNote[
   return (data ?? []).map((row) => ({ position: row.position, rawText: row.raw_text, notedAt: row.noted_at }));
 }
 
+/**
+ * Takes a link away for good, which stops it working. Notes people already
+ * copied stay theirs, as does any vault made from it.
+ */
+export async function deleteShareLink(id: string): Promise<void> {
+  if (IS_LOCAL_MODE) {  // DEV-LOCAL-MODE
+    const state = readLocal();
+    writeLocal({ ...state, links: state.links.filter((link) => link.id !== id) });
+    return;
+  }
+  const { error } = await supabase.from('share_links').delete().eq('id', id);
+  if (error) throw error;
+}
+
 /** Stops a link working. Notes people already copied stay theirs. */
 export async function revokeShareLink(id: string): Promise<void> {
   if (IS_LOCAL_MODE) {  // DEV-LOCAL-MODE
