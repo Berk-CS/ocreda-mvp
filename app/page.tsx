@@ -2422,6 +2422,33 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
    * Records a choice, or clears it. The screen changes at once; if saving
    * fails, it goes back to how it was and says so.
    */
+  /**
+   * Undo takes back the choice and nothing more (decided Dec 4). The card
+   * stays on the note, unaccepted, and any card a later search found for the
+   * same passage, hidden until now behind the accepted one, is dropped rather
+   * than revealed. Only the next search gives that passage a new card. The
+   * change is saved with the search, so the note opens the same way next time.
+   */
+  const keepUndoneCard = (view: CardView) => {
+    if (!retrieval) return;
+    const span = view.span;
+    const overlaps = (other: CardView) => Boolean(span && other.span && other.span.start < span.end && span.start < other.span.end);
+    const dropped = new Set(cardLayout.views
+      .filter((other) => other.id !== view.id && !other.fromNoteId && !decisions[other.id] && overlaps(other))
+      .map((other) => other.item));
+    const insights = retrieval.insights ?? [];
+    const kept = insights.filter((item) => !dropped.has(item));
+    if (!kept.some((item) => insightActionId(item, relationOf(item)) === view.id)) kept.push(view.item);
+    if (kept.length === insights.length && kept.every((item, position) => item === insights[position])) return;
+    const search: RelevanceSearch = { ...retrieval, insights: kept };
+    setRetrieval(search);
+    // A search whose suggestions failed was never saved, so there is nothing to update.
+    const saved = retrieval.insight_failed ? null : readSavedRetrieval(userId, note);
+    if (saved) {
+      cacheSavedRetrieval(userId, note.id, { ...saved, search, savedAt: new Date().toISOString() });
+      storeSharedRetrieval(note.id, SAVED_RETRIEVAL_VERSION, { signature: saved.signature, mode: saved.mode, search });
+    }
+  };
   const decide = (view: (typeof cardLayout.views)[number], choice: CardChoice | null, text?: string) => {
     const previous = decisions[view.id];
     const recordAction = () => {
@@ -2458,6 +2485,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
       return updated;
     });
     apply(next);
+    if (isActedCard(previous) && isPendingCard(next ?? undefined)) keepUndoneCard(view);
     saveCardDecision(note.id, view.id, next).then(recordAction).catch(() => {
       apply(previous);
       setSaveState('error');
