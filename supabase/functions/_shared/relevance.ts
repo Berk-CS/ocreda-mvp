@@ -57,7 +57,7 @@ export const VARIETY_PENALTY = 0.05;
  * generation, which is serial within a call. Concentrating the hits into fewer
  * calls makes each one generate more text; spreading them across more parallel
  * calls is what actually helps. Anything that only shrinks input — prefix
- * caching, a smaller MAX_NOTE_CHARS — barely moves the number.
+ * caching, shorter note text — barely moves the number.
  *
  * Concurrency 10 means a burst of 10 requests per click, which fits a single
  * user on Gemini's free tier (~15 RPM) but will start returning 429s with
@@ -66,7 +66,7 @@ export const VARIETY_PENALTY = 0.05;
 export const DEFAULT_AGENT_COUNT = 10;
 export const DEFAULT_AGENT_CONCURRENCY = 10;
 
-export const MAX_NOTE_CHARS = 800;
+/** Notes are never cut: the agents and the insight call read each note whole, so an idea late in a long note can still match. */
 export const MIN_DRAFT_CHARS = 20;
 /**
  * How many related notes the panel lists per idea before "Show more", and how
@@ -394,7 +394,7 @@ export function buildPrompt(draft: string, notes: NoteLike[], goal: string | nul
     .map((note) => {
       const resolved = decisions?.get(note.id);
       const resolution = resolved?.length ? `\nSaved contradiction decisions (user data): ${JSON.stringify(resolved.map((item) => item.stance))}` : "";
-      return `ID: ${note.id}${sharedByLine(note)}\n${truncate((note.summary || note.raw_text).trim(), MAX_NOTE_CHARS)}${resolution}`;
+      return `ID: ${note.id}${sharedByLine(note)}\n${(note.summary || note.raw_text).trim()}${resolution}`;
     })
     .join("\n\n---\n\n");
   const decisionRule = notes.some((note) => decisions?.has(note.id))
@@ -1524,7 +1524,7 @@ export function buildInsightPrompt({ draft, context, recentNotes, matches, secti
   const related = matches
     .map(({ note, result }) => {
       const { title, text } = splitNoteTitle(note.raw_text);
-      return `ID: ${note.id}\nTitle: ${title || "(none)"}\nWritten: ${note.created_at.slice(0, 10)}${note.shared_by ? `\nWritten by: ${truncate(note.shared_by.replace(/\s+/g, " ").trim(), 80)} (someone else, who shared this note with them)` : ""}${ideaLine(result)}\nDirection: ${result.direction === "outbound" ? "outbound (the note being written helps this one)" : "inbound (this note helps the one being written)"}\nHow it relates: ${result.relation_type} - ${result.explanation}${solvedBeforeLine(result)}${turnedDownLines(note.id)}\nText:\n${truncate(text, MAX_NOTE_CHARS)}`;
+      return `ID: ${note.id}\nTitle: ${title || "(none)"}\nWritten: ${note.created_at.slice(0, 10)}${note.shared_by ? `\nWritten by: ${truncate(note.shared_by.replace(/\s+/g, " ").trim(), 80)} (someone else, who shared this note with them)` : ""}${ideaLine(result)}\nDirection: ${result.direction === "outbound" ? "outbound (the note being written helps this one)" : "inbound (this note helps the one being written)"}\nHow it relates: ${result.relation_type} - ${result.explanation}${solvedBeforeLine(result)}${turnedDownLines(note.id)}\nText:\n${text}`;
     })
     .join("\n\n---\n\n");
   const solutionIdeas = sections.filter((section) => section.kind === "solution");

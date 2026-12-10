@@ -39,7 +39,26 @@ import {
   type RetrievalPurpose,
 } from "../_shared/relevance.ts";
 
-const MAX_NOTES = 1000;
+/** Supabase returns at most this many rows per request; reads page through it. */
+const PAGE_SIZE = 1000;
+
+type PageResult = { data: unknown[] | null; error: { message: string; code?: string } | null };
+
+/**
+ * Every row a query matches, read a page at a time. One request alone stops at
+ * 1000 rows, which left everything past a person's newest 1000 notes out of
+ * the search. `page` must build a fresh query each call and order it by a
+ * unique key, or pages can skip or repeat rows.
+ */
+async function readAllPages(page: (from: number, to: number) => PromiseLike<PageResult>): Promise<PageResult> {
+  const rows: unknown[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error) return { data: null, error };
+    rows.push(...(data ?? []));
+    if (!data || data.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
 
 /**
  * The combined "Summary of related notes" is switched off: the insight card
@@ -244,10 +263,8 @@ function json(body: unknown, status = 200): Response {
  */
 async function loadSharedNotes(
   supabase: ReturnType<typeof createClient>,
-  limit: number,
   excludeNoteId: string | null,
 ): Promise<NoteLike[]> {
-  if (limit <= 0) return [];
   const { data: vaults, error: vaultsError } = await supabase
     .from("vaults")
     .select("id, name")
@@ -257,14 +274,17 @@ async function loadSharedNotes(
     return [];
   }
   const names = new Map((vaults as Array<{ id: string; name: string }>).map((vault) => [vault.id, vault.name]));
-  let query = supabase
-    .from("notes")
-    .select(`${BASE_NOTE_COLUMNS}, vault_id`)
-    .in("vault_id", Array.from(names.keys()))
-    .order("created_at", { ascending: false })
-    .limit(limit);
-  if (excludeNoteId) query = query.neq("id", excludeNoteId);
-  const { data, error } = await query;
+  const { data, error } = await readAllPages((from, to) => {
+    let query = supabase
+      .from("notes")
+      .select(`${BASE_NOTE_COLUMNS}, vault_id`)
+      .in("vault_id", Array.from(names.keys()))
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to);
+    if (excludeNoteId) query = query.neq("id", excludeNoteId);
+    return query;
+  });
   if (error) {
     console.error("find-relevant-notes could not read shared notes:", error.message);
     return [];
@@ -314,7 +334,8 @@ Deno.serve(async (req: Request) => {
     const apiKey = Deno.env.get("OPENROUTER_API_KEY");
     if (!apiKey) return json({ error: "Relevance search is not configured." }, 500);
 
-    const loadNotes = (columns: string) => {
+    // Every one of the person's notes is searched, however many they have.
+    const loadNotes = (columns: string) => readAllPages((from, to) => {
       let query = supabase
         .from("notes")
         .select(columns)
@@ -322,10 +343,11 @@ Deno.serve(async (req: Request) => {
         .eq("is_sample", samples)
         .is("vault_id", null)
         .order("created_at", { ascending: false })
-        .limit(MAX_NOTES);
+        .order("id", { ascending: false })
+        .range(from, to);
       if (excludeNoteId) query = query.neq("id", excludeNoteId);
       return query;
-    };
+    });
 
     // The rebuilt notes table (20260723080000_rebuild_as_second_brain.sql) has
     // no category column, so fall back without it, as lib/notes-api.ts does.
@@ -345,10 +367,9 @@ Deno.serve(async (req: Request) => {
     if (loaded.error) throw new Error(`Loading notes failed: ${loaded.error.message}`);
 
     const ownNotes = (loaded.data ?? []) as unknown as NoteLike[];
-    // Your own notes come first and are always searched. Notes others shared
-    // with you fill what is left of the budget, newest first, from the vaults
-    // used in retrieval, so a large vault never pushes your own notes out.
-    const sharedNotes = samples ? [] : await loadSharedNotes(supabase, MAX_NOTES - ownNotes.length, excludeNoteId);
+    // Your own notes first, then every note others shared with you from the
+    // vaults used in retrieval, newest first.
+    const sharedNotes = samples ? [] : await loadSharedNotes(supabase, excludeNoteId);
     const notes = [...ownNotes, ...sharedNotes];
     if (notes.length === 0) {
       return json({

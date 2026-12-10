@@ -153,23 +153,37 @@ function isMissingVaultColumn(error: SupabaseLikeError | null): boolean {
   return message.includes('vault_id') && (error?.code === '42703' || message.includes('does not exist') || message.includes('schema cache'));
 }
 
+const NOTES_PAGE_SIZE = 1000;
+
 export async function getNotes(): Promise<Note[]> {
   if (IS_LOCAL_MODE) return localGetNotes();  // DEV-LOCAL-MODE
   const ownerId = await getAuthenticatedOwnerId();
   // Only one set at a time: the sample notes while exploring them, otherwise
   // the person's own. Notes shared with them are in vaults (lib/vaults-api.ts).
   const samples = getSampleMode(ownerId);
+  // Supabase returns at most 1000 rows per request, so read every page:
+  // one request alone would hide everything past a person's newest 1000 notes.
   const select = async (fields: string) => {
-    const run = () => {
+    const run = (from: number) => {
       const query = supabase.from('notes').select(fields).eq('user_id', ownerId).eq('is_sample', samples);
-      return (vaultColumnAvailable === false ? query : query.is('vault_id', null)).order('created_at', { ascending: false });
+      return (vaultColumnAvailable === false ? query : query.is('vault_id', null))
+        .order('created_at', { ascending: false })
+        // Imported notes can share a timestamp; a tiebreaker keeps pages from skipping or repeating them.
+        .order('id', { ascending: false })
+        .range(from, from + NOTES_PAGE_SIZE - 1);
     };
-    let result = await run();
-    if (result.error && vaultColumnAvailable !== false && isMissingVaultColumn(result.error)) {
-      vaultColumnAvailable = false;
-      result = await run();
+    const rows: unknown[] = [];
+    for (let from = 0; ; from += NOTES_PAGE_SIZE) {
+      let result = await run(from);
+      if (result.error && vaultColumnAvailable !== false && isMissingVaultColumn(result.error)) {
+        vaultColumnAvailable = false;
+        result = await run(from);
+      }
+      if (result.error) return { data: null, error: result.error };
+      rows.push(...(result.data ?? []));
+      if (!result.data || result.data.length < NOTES_PAGE_SIZE) break;
     }
-    return result;
+    return { data: rows, error: null };
   };
   if (categoryColumnsAvailable !== false) {
     const result = await select(CATEGORY_NOTE_FIELDS);
