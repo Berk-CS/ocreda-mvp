@@ -665,6 +665,14 @@ export async function findSimilarNotes(
  * Sends the user's own access token rather than the anon key so the function
  * derives the account from a verified session instead of trusting the caller.
  */
+/** Thrown when the person has used today's AI budget; searching again will not help until tomorrow. */
+export class DailyLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DailyLimitError';
+  }
+}
+
 export async function findRelevantNotes(
   draftText: string,
   excludeNoteId?: string | null,
@@ -719,6 +727,9 @@ export async function findRelevantNotes(
     }
     const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
     const message = typeof payload?.error === 'string' ? payload.error : null;
+    if (response.status === 429 && payload?.code === 'daily_limit') {
+      throw new DailyLimitError(message ?? "You've reached today's limit for finding related notes. It resets tomorrow.");
+    }
     throw new Error(message ?? "We couldn't search your notes right now. Please try again.");
   }
 

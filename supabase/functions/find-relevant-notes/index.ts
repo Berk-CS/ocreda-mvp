@@ -109,6 +109,49 @@ const PREFILTER_FALLBACK_NOTES = 60;
 type SupabaseClient = ReturnType<typeof createClient>;
 
 /**
+ * What one person may spend on AI in a day (UTC), in US dollars, across every
+ * feature recorded in ai_usage. Past it, searches are refused until the next
+ * UTC day. The AI_DAILY_LIMIT_USD secret overrides it.
+ */
+const DEFAULT_DAILY_LIMIT_USD = 5;
+const DAILY_LIMIT_MESSAGE = "You've reached today's limit for finding related notes. It resets tomorrow.";
+
+function dailyLimitUsd(): number {
+  const configured = Number(Deno.env.get("AI_DAILY_LIMIT_USD"));
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_DAILY_LIMIT_USD;
+}
+
+/**
+ * What the person has spent on AI since midnight UTC. ai_usage is readable
+ * only with the service role. Null when it cannot be read: a broken check
+ * lets the search through rather than locking everyone out.
+ */
+async function spentTodayUsd(userId: string): Promise<number | null> {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) return null;
+  const service = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const startOfDay = new Date();
+  startOfDay.setUTCHours(0, 0, 0, 0);
+  const { data, error } = await readAllPages((from, to) =>
+    service
+      .from("ai_usage")
+      .select("cost_usd")
+      .eq("user_id", userId)
+      .gte("created_at", startOfDay.toISOString())
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to)
+  );
+  if (error) {
+    console.error("find-relevant-notes could not read today's spending:", error.message);
+    return null;
+  }
+  return ((data ?? []) as Array<{ cost_usd: number | string | null }>)
+    .reduce((total, row) => total + (Number(row.cost_usd) || 0), 0);
+}
+
+/**
  * The notes the agents read in a pre-filtered search: for each idea, its
  * closest notes by embedding; plus the newest notes that have no embedding yet.
  * `notes` is every note the search may read, so nothing outside it is returned.
@@ -417,6 +460,13 @@ Deno.serve(async (req: Request) => {
 
     const apiKey = Deno.env.get("OPENROUTER_API_KEY");
     if (!apiKey) return json({ error: "Relevance search is not configured." }, 500);
+
+    // Checked before any model call, so a refused search costs nothing.
+    const spent = await spentTodayUsd(userId);
+    if (spent !== null && spent >= dailyLimitUsd()) {
+      console.log(JSON.stringify({ event: "find_relevant_notes_daily_limit", spent_usd: Number(spent.toFixed(4)) }));
+      return json({ error: DAILY_LIMIT_MESSAGE, code: "daily_limit" }, 429);
+    }
 
     // Every one of the person's notes is searched, however many they have.
     const loadNotes = (columns: string) => readAllPages((from, to) => {
