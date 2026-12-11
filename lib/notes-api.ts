@@ -684,8 +684,8 @@ export async function findRelevantNotes(
   signal?: AbortSignal,
   /**
    * prefilter: the AI reads only the notes closest to each idea by embedding,
-   * not every note. Used when a saved note is opened; a note just written is
-   * searched in full.
+   * not every note. The app filters every search; false reads every note,
+   * kept for a later "search everything" option.
    */
   { prefilter = false }: { prefilter?: boolean } = {},
 ): Promise<RelevantNotesResponse> {
