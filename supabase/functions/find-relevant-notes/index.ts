@@ -5,6 +5,7 @@ import {
   corsHeaders,
   emptyTokenUsage,
   generateWithGeminiResult,
+  googleTokenUsage,
   isRetryableGeminiError,
   modelForTier,
   readModelTier,
@@ -13,6 +14,7 @@ import {
   type TokenUsage,
 } from "../_shared/gemini.ts";
 import { recordUsageInBackground, type UsageStatus } from "../_shared/usage.ts";
+import { EMBEDDING_MODEL, generateSemanticEmbeddingResult } from "../_shared/embeddings.ts";
 import { noteWhyPrompt, readNoteWhy, runNoteWhyExperiment } from "../_shared/note-why-experiment.ts";
 import {
   findDraftSections,
@@ -90,6 +92,85 @@ const INSIGHT_SYSTEM_PROMPT =
 const SUMMARY_TOKEN_BUDGET = 3000;
 
 const BASE_NOTE_COLUMNS = "id, raw_text, summary, created_at";
+
+/**
+ * The embedding pre-filter, used when a saved note is opened: each idea in the
+ * draft is embedded and only its closest notes go to the agents, instead of
+ * every note. Notes saved since their embedding was last made are not found by
+ * it, so the newest of those are read as well, up to PREFILTER_UNEMBEDDED.
+ */
+const PREFILTER_PER_IDEA = 15;
+const PREFILTER_MAX_NOTES = 60;
+const PREFILTER_MIN_PER_IDEA = 5;
+const PREFILTER_UNEMBEDDED = 30;
+/** Read when the embeddings cannot be made at all, so the search still finds something. */
+const PREFILTER_FALLBACK_NOTES = 60;
+
+type SupabaseClient = ReturnType<typeof createClient>;
+
+/**
+ * The notes the agents read in a pre-filtered search: for each idea, its
+ * closest notes by embedding; plus the newest notes that have no embedding yet.
+ * `notes` is every note the search may read, so nothing outside it is returned.
+ */
+async function preFilterNotes(
+  supabase: SupabaseClient,
+  sections: DraftSection[],
+  notes: NoteLike[],
+  samples: boolean,
+  geminiKey: string | undefined,
+  usage: TokenUsage,
+): Promise<NoteLike[]> {
+  const byId = new Map(notes.map((note) => [note.id, note]));
+  const picked = new Set<string>();
+  const ideas = sections.map((section) => section.text.trim()).filter(Boolean);
+  // Many ideas share the budget, so a draft split into many parts still reads about 60 notes.
+  const perIdea = Math.max(PREFILTER_MIN_PER_IDEA, Math.min(PREFILTER_PER_IDEA, Math.ceil(PREFILTER_MAX_NOTES / Math.max(1, ideas.length))));
+  try {
+    if (!geminiKey) throw new Error("GEMINI_API_KEY is not configured");
+    const matches = await Promise.all(ideas.map(async (idea) => {
+      const embedded = await generateSemanticEmbeddingResult(idea, geminiKey, "RETRIEVAL_QUERY");
+      addTokenUsage(usage, googleTokenUsage(EMBEDDING_MODEL, embedded.tokenCount));
+      const { data, error } = await supabase.rpc("match_notes_semantic", {
+        query_embedding: embedded.values,
+        // Room for the draft note itself and any of its near copies, which are skipped below.
+        candidate_limit: Math.min(60, perIdea + 5),
+        similarity_floor: 0,
+        duplicate_threshold: 0.95,
+        include_samples: samples,
+      });
+      if (error) throw error;
+      return ((data ?? []) as Array<{ note_id: string; raw_rank: number }>)
+        .sort((a, b) => Number(a.raw_rank) - Number(b.raw_rank))
+        .map((row) => row.note_id)
+        .filter((id) => byId.has(id))
+        .slice(0, perIdea);
+    }));
+    matches.flat().forEach((id) => picked.add(id));
+  } catch (error) {
+    // Without embeddings, read the newest notes rather than every note: a
+    // broken pre-filter must never turn into the cost of a full search.
+    console.error("find-relevant-notes pre-filter failed:", errorMessage(error));
+    notes.slice(0, PREFILTER_FALLBACK_NOTES).forEach((note) => picked.add(note.id));
+  }
+
+  // The newest notes still waiting for an embedding, so a note saved a moment ago can be found.
+  const { data: waiting, error: waitingError } = await supabase
+    .from("notes")
+    .select("id")
+    .eq("is_sample", samples)
+    .neq("embedding_status", "ready")
+    .order("created_at", { ascending: false })
+    .limit(PREFILTER_UNEMBEDDED * 2);
+  if (waitingError) console.error("find-relevant-notes could not read notes awaiting embeddings:", waitingError.message);
+  ((waiting ?? []) as Array<{ id: string }>)
+    .filter(({ id }) => byId.has(id))
+    .slice(0, PREFILTER_UNEMBEDDED)
+    .forEach(({ id }) => picked.add(id));
+
+  // In the order of `notes` (own first, newest first), as the agents would have read them.
+  return notes.filter((note) => picked.has(note.id));
+}
 
 /** The same test lib/notes-api.ts uses to detect a notes table without the category column. */
 function isMissingCategoryColumn(error: { message?: string; code?: string }): boolean {
@@ -324,6 +405,9 @@ Deno.serve(async (req: Request) => {
     const goalContext = readGoalContext(body?.domain);
     // The sample notes and the person's own are never searched together.
     const samples = body?.samples === true;
+    // A saved note opened to read: only the notes the embeddings pick are read.
+    // A note just written is searched in full.
+    const prefilter = body?.prefilter === true;
     const tier = readModelTier(body?.model_tier);
     const model = modelForTier(tier);
 
@@ -381,7 +465,7 @@ Deno.serve(async (req: Request) => {
     const history = await historyLoad;
     const startedAt = Date.now();
     // Kept per step so the admin page can show where a search's cost went.
-    const usage = { split: emptyTokenUsage(), agents: emptyTokenUsage(), insight: emptyTokenUsage(), summary: emptyTokenUsage(), why: emptyTokenUsage() };
+    const usage = { split: emptyTokenUsage(), prefilter: emptyTokenUsage(), agents: emptyTokenUsage(), insight: emptyTokenUsage(), summary: emptyTokenUsage(), why: emptyTokenUsage() };
     let experiment = false;
     // Logged and recorded once, however the search ends, including when the
     // person leaves the note: the calls made before that were still paid for.
@@ -430,6 +514,9 @@ Deno.serve(async (req: Request) => {
       notes,
       history,
       draftNoteId: excludeNoteId,
+      ...(prefilter
+        ? { selectNotes: (sections: DraftSection[]) => preFilterNotes(supabase, sections, notes, samples, Deno.env.get("GEMINI_API_KEY"), usage.prefilter) }
+        : {}),
       goal: goalContext.goal,
       agentCount: DEFAULT_AGENT_COUNT,
       concurrency: DEFAULT_AGENT_CONCURRENCY,
@@ -491,7 +578,7 @@ Deno.serve(async (req: Request) => {
               signal: req.signal,
             }),
           });
-          if (outcome.notesSearched === 0) {
+          if (outcome.notesSearched === 0 && outcome.notesTotal > 0) {
             settle("failed");
             return json({ error: "Relevance search is unavailable right now. Please try again." }, 502);
           }
@@ -547,11 +634,12 @@ Deno.serve(async (req: Request) => {
       settle(error instanceof SearchCancelledError ? "cancelled" : "failed");
       throw error;
     }
-    settle(outcome.notesSearched === 0 ? "failed" : "ok");
+    const allAgentsFailed = outcome.notesSearched === 0 && outcome.notesTotal > 0;
+    settle(allAgentsFailed ? "failed" : "ok");
 
     // Every agent failed: report an outage rather than an empty result set,
     // which would read as "nothing in your notes is related".
-    if (outcome.notesSearched === 0) {
+    if (allAgentsFailed) {
       return json({ error: "Relevance search is unavailable right now. Please try again." }, 502);
     }
     return json(searchResponseFields(outcome));

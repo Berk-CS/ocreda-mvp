@@ -157,6 +157,7 @@ const NOTES_PAGE_SIZE = 1000;
 
 export async function getNotes(): Promise<Note[]> {
   if (IS_LOCAL_MODE) return localGetNotes();  // DEV-LOCAL-MODE
+  scheduleEmbeddingSweep();
   const ownerId = await getAuthenticatedOwnerId();
   // Only one set at a time: the sample notes while exploring them, otherwise
   // the person's own. Notes shared with them are in vaults (lib/vaults-api.ts).
@@ -203,6 +204,7 @@ export async function getNotes(): Promise<Note[]> {
 /** Save from the dedicated note editor without running question/note classification. */
 export async function createNote(rawText: string, category: string | null = null): Promise<Note> {
   if (IS_LOCAL_MODE) return localCreateNote(rawText, category);  // DEV-LOCAL-MODE
+  scheduleEmbeddingSweep();
   const ownerId = await getAuthenticatedOwnerId();
   // A note written while exploring the samples belongs with them.
   const isSample = getSampleMode(ownerId);
@@ -241,6 +243,7 @@ export async function importNotes(
 ): Promise<Note[]> {
   if (inputs.length === 0) return [];
   if (IS_LOCAL_MODE) return localImportNotes(inputs, onProgress);  // DEV-LOCAL-MODE
+  scheduleEmbeddingSweep();
 
   const { data: authData, error: authError } = await supabase.auth.getUser();
   if (authError || !authData.user) {
@@ -378,6 +381,7 @@ export async function updateNote(
   category?: string | null
 ): Promise<Note> {
   if (IS_LOCAL_MODE) return localUpdateNote(noteId, rawText, category);  // DEV-LOCAL-MODE
+  scheduleEmbeddingSweep();
   if (category !== undefined && categoryColumnsAvailable !== false) {
     const result = await supabase.from('notes').update({
       raw_text: rawText,
@@ -457,14 +461,54 @@ const MIN_VISIBLE_NOTE_SIMILARITY = 0.68;
 const MAX_VISIBLE_SCORE_GAP = 0.10;
 const MAX_VISIBLE_RELATED_NOTES = 8;
 
+const EMBEDDING_SWEEP_DELAY_MS = 5000;
+let embeddingSweepTimer: ReturnType<typeof setTimeout> | null = null;
+let embeddingSweepRunning = false;
+let embeddingSweepAgain = false;
+
+/**
+ * Embeds, in the background, every note still waiting for an embedding: notes
+ * just written or edited, and older notes that never had one. Opening a saved
+ * note searches only the notes its embeddings pick, so a note without one is
+ * missed until this reaches it. Called when notes load and on every save;
+ * waits a few seconds so a run of autosaves leads to one sweep, and never runs
+ * two sweeps at once. Failed notes are left alone here, so they are not
+ * retried on every keystroke.
+ */
+function scheduleEmbeddingSweep(): void {
+  if (typeof window === 'undefined') return;
+  if (embeddingSweepTimer) clearTimeout(embeddingSweepTimer);
+  embeddingSweepTimer = setTimeout(() => {
+    embeddingSweepTimer = null;
+    void runEmbeddingSweep();
+  }, EMBEDDING_SWEEP_DELAY_MS);
+}
+
+async function runEmbeddingSweep(): Promise<void> {
+  if (embeddingSweepRunning) { embeddingSweepAgain = true; return; }
+  embeddingSweepRunning = true;
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const session = sessionData.session;
+    if (!session?.access_token) return;
+    await prepareNotesForSemanticSearch(session.access_token, getSampleMode(session.user.id), { pendingOnly: true });
+  } catch (error) {
+    // Embedding is background work: a failure only means fewer notes are found until the next sweep.
+    if (process.env.NODE_ENV !== 'production') console.error('Background note embedding failed:', error);
+  } finally {
+    embeddingSweepRunning = false;
+    if (embeddingSweepAgain) { embeddingSweepAgain = false; scheduleEmbeddingSweep(); }
+  }
+}
+
 /** Finish pending note embeddings before ranking them, including older notes. */
-async function prepareNotesForSemanticSearch(accessToken: string, samples: boolean): Promise<number> {
+async function prepareNotesForSemanticSearch(accessToken: string, samples: boolean, { pendingOnly = false } = {}): Promise<number> {
   const pendingIds: string[] = [];
   for (let offset = 0; ; offset += EMBEDDING_QUERY_PAGE_SIZE) {
-    const { data, error } = await supabase.from('notes')
+    const query = supabase.from('notes')
       .select('id')
-      .eq('is_sample', samples)
-      .neq('embedding_status', 'ready')
+      .eq('is_sample', samples);
+    const { data, error } = await (pendingOnly ? query.eq('embedding_status', 'pending') : query.neq('embedding_status', 'ready'))
       .order('created_at', { ascending: false })
       .range(offset, offset + EMBEDDING_QUERY_PAGE_SIZE - 1);
     if (error) throw new Error('Could not check which notes are ready for semantic search.');
@@ -490,7 +534,7 @@ async function prepareNotesForSemanticSearch(accessToken: string, samples: boole
             apikey: SUPABASE_ANON_KEY,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ note_ids: noteIds, retry_failed: true, retry_stale_processing: true }),
+          body: JSON.stringify({ note_ids: noteIds, retry_failed: !pendingOnly, retry_stale_processing: true }),
         });
       } catch {
         throw new Error('Could not prepare your notes for semantic search. Please try again.');
@@ -628,6 +672,12 @@ export async function findRelevantNotes(
   domain?: DomainGoal | null,
   /** Aborting it hangs up, and the server stops the search before its next model call. */
   signal?: AbortSignal,
+  /**
+   * prefilter: the AI reads only the notes closest to each idea by embedding,
+   * not every note. Used when a saved note is opened; a note just written is
+   * searched in full.
+   */
+  { prefilter = false }: { prefilter?: boolean } = {},
 ): Promise<RelevantNotesResponse> {
   if (IS_LOCAL_MODE) return localFindRelevantNotes(draftText, excludeNoteId, onProgress, domain, signal);  // DEV-LOCAL-MODE
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
@@ -649,7 +699,7 @@ export async function findRelevantNotes(
       // The Domain's goal lives in this browser, so it travels with the search.
       body: JSON.stringify({
         draft_text: draftText, exclude_note_id: excludeNoteId ?? null, domain: domain ?? null, model_tier: getAiMode(),
-        samples: getSampleMode(sessionData.session?.user.id), stream: true,
+        samples: getSampleMode(sessionData.session?.user.id), stream: true, prefilter,
       }),
     });
   } catch (error) {

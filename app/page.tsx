@@ -12,7 +12,7 @@ import NoteImporter, { ImportDomainDraft, ImportNoteDraft } from '@/components/N
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/lib/auth-context';
-import { createNote, deleteNote, findRelevantNotes, findSimilarNotes, getNotes, importNotes, MIN_RELEVANCE_DRAFT_CHARS, processNote, updateNote } from '@/lib/notes-api';
+import { createNote, deleteNote, findRelevantNotes, findSimilarNotes, getNotes, importNotes, MIN_RELEVANCE_DRAFT_CHARS, updateNote } from '@/lib/notes-api';
 import { addMissingDomains, assignNotesToDomain, deleteDomain, DomainState, loadDomains, saveDomain, setDomainPinned, uploadBrowserDomains } from '@/lib/domains-api';
 import { supabase } from '@/lib/supabase';
 import { prepareImportedNoteText } from '@/lib/import-note-content';
@@ -50,6 +50,8 @@ type SpeechRecognitionLike = {
 const ORPHANS_MUSE = 'Orphans';
 const ORPHANS_DESCRIPTION = 'Notes waiting to be placed in a Domain.';
 const ORPHANS_MIGRATION_VERSION = 'v1';
+/** How long after Done a new note's full search starts, so pressing Done and leaving costs nothing. */
+const NEW_NOTE_SEARCH_DELAY_MS = 1000;
 const HOME_HISTORY_KEY = 'ocreda-home-view';
 const SAMPLE_EXIT_NOTICE = 'Back to your notes. Sample notes you wrote are kept with the samples.';
 
@@ -760,7 +762,6 @@ export default function OcredaHome() {
         setError(safeErrorMessage(err, 'The note was saved, but not its Domain.'));
       }
       setNotes((current) => [{ ...created, category: savedCategory }, ...current]);
-      if (savedCategory && !isOrphans) processNote(created.id).catch(() => {});
       // Still the note on screen: it carries on there under its saved id.
       if (newNoteRef.current?.draft.id === draft.id) {
         setNewNote((current) => current?.draft.id === draft.id ? { ...current, createdId: created.id } : current);
@@ -811,10 +812,6 @@ export default function OcredaHome() {
     try {
       await assignNotesToDomain(requireUserId(), sampleMode, moving.map((note) => note.id), nextCategory);
       showMuseAssignments(moving.map((note) => note.id), nextCategory);
-      // Notes leaving Orphans are processed now that they have a Domain, one after another in the background.
-      const isOrphans = (value: string | null | undefined) => cleanCategory(value)?.toLowerCase() === ORPHANS_MUSE.toLowerCase();
-      const leavingOrphans = isOrphans(nextCategory) ? [] : moving.filter((note) => isOrphans(note.category));
-      if (leavingOrphans.length) void (async () => { for (const note of leavingOrphans) await processNote(note.id).catch(() => {}); })();
       return true;
     } catch (err) {
       setError(safeErrorMessage(err, moving.length === 1 ? 'Unable to change this note’s Domain.' : `Unable to move these ${moving.length} notes.`));
@@ -2118,6 +2115,10 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
   // Your notes and the shared ones together, for finding any note a search names.
   const lookupNotes = useMemo(() => (sharedNotes.length ? [...allNotes, ...sharedNotes] : allNotes), [allNotes, sharedNotes]);
   const retrievalInputsRef = useRef({ note, allNotes, lookupNotes, hasSearchableShared, domainName, goalText, aiMode, rawText });
+  // Only a note just written, searched after Done, has every note read. Any
+  // other search (opening a saved note, Find related notes, Try again) reads
+  // only the notes its embeddings pick.
+  const fullSearchRef = useRef(false);
   retrievalInputsRef.current = { note, allNotes, lookupNotes, hasSearchableShared, domainName, goalText, aiMode, rawText };
 
   useEffect(() => {
@@ -2179,7 +2180,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
       // into its ideas and keeps up to three notes for each, reading every note
       // once however many ideas there are.
       const search = retrievalMode === 'relevant'
-        ? findRelevantNotes(searchedText, requestNote.id, onProgress, inputs.domainName ? { name: inputs.domainName, goal: inputs.goalText } : null, cancel.signal)
+        ? findRelevantNotes(searchedText, requestNote.id, onProgress, inputs.domainName ? { name: inputs.domainName, goal: inputs.goalText } : null, cancel.signal, { prefilter: !fullSearchRef.current })
         : findSimilarNotes(searchedText, requestNote.id, onProgress, inputs.allNotes);
       search
         .then((found) => {
@@ -2864,15 +2865,23 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
     onReturnToPrevious();
   };
 
-  // A new note is searched the first time its writing is done, as Save did in the old new-note editor.
+  // A new note is searched in full the first time its writing is done, as Save
+  // did in the old new-note editor. The search waits a second: someone who
+  // presses Done and leaves at once never starts it, so it costs nothing.
   const searchedNewNoteRef = useRef(false);
+  const newNoteSearchTimerRef = useRef<number | null>(null);
+  useEffect(() => () => { if (newNoteSearchTimerRef.current !== null) window.clearTimeout(newNoteSearchTimerRef.current); }, []);
   const finishEditing = () => {
     setEditing(false);
     if (dictating) speechRef.current?.stop();
     const searchNewNote = () => {
       if (!isNew || searchedNewNoteRef.current || rawText.length < MIN_RELEVANCE_DRAFT_CHARS) return;
       searchedNewNoteRef.current = true;
-      requestReretrieval();
+      newNoteSearchTimerRef.current = window.setTimeout(() => {
+        newNoteSearchTimerRef.current = null;
+        fullSearchRef.current = true;
+        requestReretrieval();
+      }, NEW_NOTE_SEARCH_DELAY_MS);
     };
     if (!noteChanged) { searchNewNote(); return; }
     setSaveState('saving');
