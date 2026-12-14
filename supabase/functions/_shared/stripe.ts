@@ -62,5 +62,8 @@ export async function saveSubscription(userId: string, subscription: Stripe.Subs
     cancel_at_period_end: Boolean(subscription.cancel_at_period_end),
     updated_at: new Date().toISOString(),
   }, { onConflict: "user_id" });
+  // 23503: the account was deleted, which is what ended the subscription.
+  // Nothing is left to update, and an error would make Stripe resend it for days.
+  if (error?.code === "23503") return;
   if (error) throw new Error(`Could not save the subscription: ${error.message}`);
 }

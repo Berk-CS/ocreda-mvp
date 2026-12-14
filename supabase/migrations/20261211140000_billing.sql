@@ -36,7 +36,9 @@ create table if not exists public.billing_settings (
 insert into public.billing_settings (id) values (true) on conflict (id) do nothing;
 
 alter table public.billing_settings enable row level security;
--- No policies: read only through billing_access().
+-- No policies: people see it only through billing_access(). The billing
+-- function reads it to refuse checkout before launch.
+grant select on table public.billing_settings to service_role;
 
 create table if not exists public.billing_customers (
   user_id uuid primary key references auth.users(id) on delete cascade,

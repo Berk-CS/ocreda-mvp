@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import { ACCOUNT_DELETED_FLAG } from '@/lib/account';
 import { useAuth } from '@/lib/auth-context';
 import { readPendingShare } from '@/lib/sharing-api';
 import { Loader as Loader2 } from 'lucide-react';
@@ -39,6 +40,15 @@ export default function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [accountDeleted, setAccountDeleted] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(ACCOUNT_DELETED_FLAG) !== '1') return;
+      setAccountDeleted(true);
+      sessionStorage.removeItem(ACCOUNT_DELETED_FLAG);
+    } catch { /* storage off: no message */ }
+  }, []);
 
   useEffect(() => {
     if (!loading && user) {
@@ -93,6 +103,10 @@ export default function AuthPage() {
           <h1 className="text-2xl font-bold text-foreground">Access Ocreda</h1>
           <p className="text-sm text-muted-foreground mt-1">You don’t look for your notes, they come to you</p>
         </div>
+
+        {accountDeleted && (
+          <p className="mb-4 px-3 py-2.5 rounded-lg border border-border bg-card text-sm text-foreground leading-snug" role="status">Your account and notes have been deleted.</p>
+        )}
 
         {error && (
           <div className="mb-4 px-3 py-2.5 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive leading-snug">

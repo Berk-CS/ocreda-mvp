@@ -75,6 +75,15 @@ Deno.serve(async (req: Request) => {
         return json({ url: session.url });
       }
 
+      // Nobody can buy before launch: until then the keys may be Stripe's test
+      // ones, where a made-up card would count as a real subscription.
+      const { data: settings, error: settingsError } = await service.from("billing_settings")
+        .select("launched_at").eq("id", true).maybeSingle();
+      if (settingsError) throw new Error(`Could not read the billing settings: ${settingsError.message}`);
+      if (!settings?.launched_at || new Date(settings.launched_at).getTime() > Date.now()) {
+        return json({ error: "Subscriptions aren't available yet.", code: "billing_not_launched" }, 403);
+      }
+
       let customerId = row?.stripe_customer_id as string | undefined;
       if (!customerId) {
         const customer = await stripe.customers.create({
