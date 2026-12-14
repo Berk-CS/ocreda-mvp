@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import { Loader as Loader2 } from 'lucide-react';
+import AdminBillingTest from '@/components/AdminBillingTest';
 import Paywall from '@/components/Paywall';
 import { BillingAccess, notifyBillingChanged, openBillingPortal } from '@/lib/billing';
 import { IS_LOCAL_MODE } from '@/dev/local-mode';  // DEV-LOCAL-MODE
@@ -109,6 +110,7 @@ export default function BillingSection({ access }: { access: BillingAccess | nul
       )}
       {error && <p className="mt-2 text-xs text-destructive" role="alert">{error}</p>}
 
+      {access && !waiting && !IS_LOCAL_MODE && <AdminBillingTest access={access} />}
       {IS_LOCAL_MODE && <LocalBillingSwitch access={access} />}{/* DEV-LOCAL-MODE */}
     </div>
   );

@@ -11,7 +11,7 @@ import { corsHeaders } from "./gemini.ts";
  * Notes themselves are never behind this: only the AI features.
  */
 export const SUBSCRIPTION_REQUIRED_MESSAGE =
-  "You need a subscription to keep getting related notes and insights.";
+  "You need a subscription to keep using AI search and insights.";
 
 export async function aiAccessRefusal(req: Request): Promise<Response | null> {
   const authorization = req.headers.get("Authorization");

@@ -39,7 +39,7 @@ export interface BillingPlan {
 
 /** Thrown by an AI request the server refused: the trial is over and there is no active subscription. */
 export class SubscriptionRequiredError extends Error {
-  constructor(message = 'You need a subscription to keep getting related notes and insights.') {
+  constructor(message = 'You need a subscription to keep using AI search and insights.') {
     super(message);
     this.name = 'SubscriptionRequiredError';
   }
@@ -141,6 +141,27 @@ export async function openBillingPortal(): Promise<void> {
   const payload = await callBilling({ action: 'portal' });
   if (typeof payload.url !== 'string') throw new Error('Something went wrong with billing. Please try again.');
   window.location.assign(payload.url);
+}
+
+// ---------------------------------------------------------------- admin testing
+
+/** 'admin' stops testing. */
+export type TestStatus = 'trial' | 'ended' | 'admin';
+
+/** Whether this account may try the subscription before launch (admins only). */
+export async function canTestBilling(): Promise<boolean> {
+  if (IS_LOCAL_MODE) return false;  // DEV-LOCAL-MODE
+  const { data, error } = await supabase.rpc('billing_can_test');
+  return !error && data === true;
+}
+
+/** Sets the admin's own test status, canceling any test subscription they have. */
+export async function setTestStatus(status: TestStatus): Promise<void> {
+  try {
+    await callBilling({ action: 'test_status', status });
+  } finally {
+    notifyBillingChanged();
+  }
 }
 
 export function formatPrice(plan: BillingPlan): string {

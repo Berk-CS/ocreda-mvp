@@ -1,5 +1,6 @@
 'use client';
 
+import SiteFooter from '@/components/SiteFooter';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -142,7 +143,7 @@ export default function SharedLink({ token }: { token: string }) {
   const noteWord = total === 1 ? 'note' : 'notes';
 
   return (
-    <div className="min-h-[100dvh] bg-[#fafafb] text-[#252525]">
+    <div className="flex min-h-[100dvh] flex-col bg-[#fafafb] text-[#252525]">
       <header className="sticky top-0 z-10 border-b border-[#ececef] bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
           <Link href="/" className="flex items-center gap-2 text-sm font-semibold text-[#222]"><Image src="/ocreda-logo.png" alt="" width={24} height={24} className="object-contain" />Ocreda</Link>
@@ -152,7 +153,7 @@ export default function SharedLink({ token }: { token: string }) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 pb-24 pt-8">
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-24 pt-8">
         <section className="flex items-center gap-4">
           <Avatar name={view.sharerName} url={view.sharerAvatarUrl} />
           <div>
@@ -225,6 +226,8 @@ export default function SharedLink({ token }: { token: string }) {
           </section>
         )}
       </main>
+      {/* This page is light in every theme. */}
+      <div className="light"><SiteFooter /></div>
     </div>
   );
 }

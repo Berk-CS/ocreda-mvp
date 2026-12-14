@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import SiteFooter from '@/components/SiteFooter';
 import { ACCOUNT_DELETED_FLAG } from '@/lib/account';
 import { useAuth } from '@/lib/auth-context';
 import { readPendingShare } from '@/lib/sharing-api';
@@ -94,7 +95,8 @@ export default function AuthPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
+    <div className="flex min-h-[100dvh] flex-col bg-background">
+      <main className="flex flex-1 items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center mb-8">
           <div className="w-12 h-12 flex items-center justify-center mb-4">
@@ -151,7 +153,13 @@ export default function AuthPage() {
             Continue
           </button>
         </form>
+
+        <p className="mt-5 text-center text-[13px] leading-relaxed text-muted-foreground">
+          By continuing, you agree to the <a href="/terms" className="text-foreground underline underline-offset-2">Terms</a> and the <a href="/privacy" className="text-foreground underline underline-offset-2">Privacy Policy</a>.
+        </p>
       </div>
+      </main>
+      <SiteFooter />
     </div>
   );
 }

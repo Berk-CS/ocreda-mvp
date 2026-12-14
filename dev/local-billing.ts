@@ -6,6 +6,7 @@
  */
 
 import type { BillingAccess, BillingPlan, PlanInterval } from '@/lib/billing';
+import { PUBLIC_PLANS } from '@/lib/pricing';
 
 export const LOCAL_BILLING_STATUSES = [
   { id: 'trial', label: 'Free trial', hint: '21 days left. Everything works.' },
@@ -32,10 +33,7 @@ const KEY = 'ocreda-billing-preview';
 const WEBHOOK_DELAY_MS = 2500;
 const DAY = 86_400_000;
 
-export const LOCAL_PLANS: BillingPlan[] = [
-  { interval: 'month', amount: 2000, currency: 'usd' },
-  { interval: 'year', amount: 19200, currency: 'usd' },
-];
+export const LOCAL_PLANS: BillingPlan[] = PUBLIC_PLANS;
 
 export function readLocalBilling(): LocalBilling {
   try {

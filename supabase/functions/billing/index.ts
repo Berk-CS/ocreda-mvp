@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { authenticateRequest, isAuthenticationError } from "../_shared/auth.ts";
+import { authenticateRequest, isAuthenticationError, type UntypedSupabaseClient } from "../_shared/auth.ts";
 import { corsHeaders } from "../_shared/gemini.ts";
-import { type PlanInterval, priceIds, serviceClient, stripeClient } from "../_shared/stripe.ts";
+import { isTestMode, type PlanInterval, priceIds, serviceClient, stripeClient } from "../_shared/stripe.ts";
 
 /**
  * Billing actions for the signed-in person. Secrets: see _shared/stripe.ts.
@@ -10,6 +10,9 @@ import { type PlanInterval, priceIds, serviceClient, stripeClient } from "../_sh
  *   { action: "checkout", interval }      a Stripe Checkout page to subscribe
  *   { action: "portal" }                  the Stripe billing portal, to cancel,
  *                                         change card or see invoices
+ *   { action: "test_status", status }     admins, before launch, with Stripe's test
+ *                                         keys: put their own account in "trial" or
+ *                                         "ended", or back to "admin"
  *
  * The account always comes from the verified login. The webhook, not this
  * function, marks someone as subscribed, once Stripe confirms the payment.
@@ -25,13 +28,22 @@ function appUrl(): string {
   return url;
 }
 
+/** An admin who chose a test status: before launch, only they can be in a trial or past it. */
+async function isTesting(userClient: UntypedSupabaseClient): Promise<boolean> {
+  const { data: canTest, error: canTestError } = await userClient.rpc("billing_can_test");
+  if (canTestError || canTest !== true) return false;
+  const { data, error } = await userClient.rpc("billing_access");
+  const access = Array.isArray(data) ? data[0] : data;
+  return !error && (access?.reason === "trial" || access?.reason === "ended");
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   try {
-    const { user } = await authenticateRequest(req);
-    const body = await req.json().catch(() => ({})) as { action?: string; interval?: string };
+    const { user, userClient } = await authenticateRequest(req);
+    const body = await req.json().catch(() => ({})) as { action?: string; interval?: string; status?: string };
     const stripe = stripeClient();
     const prices = priceIds();
 
@@ -51,6 +63,38 @@ Deno.serve(async (req: Request) => {
       .select("stripe_customer_id, status").eq("user_id", user.id).maybeSingle();
     // Without this, a failed read looks like "no subscription" and could sell a second one.
     if (rowError) throw new Error(`Could not read the billing row: ${rowError.message}`);
+
+    if (body.action === "test_status") {
+      if (!["trial", "ended", "admin"].includes(body.status ?? "")) return json({ error: "Choose a status to test." }, 400);
+      // It cancels the person's subscription, so never with live keys.
+      if (!isTestMode()) return json({ error: "Testing needs Stripe's test keys (sk_test_…)." }, 403);
+      // As the signed-in person: the database refuses anyone who is not an admin.
+      const { error: testError } = await userClient.rpc("set_billing_admin_test", { new_status: body.status });
+      if (testError?.code === "42501") return json({ error: "Only admins can test billing, and only before launch." }, 403);
+      if (testError) throw new Error(`Could not set the test status: ${testError.message}`);
+
+      // Start clean: an active subscription would win over the status just chosen.
+      if (row?.stripe_customer_id) {
+        let customerId: string | null = row.stripe_customer_id;
+        try {
+          const { data: open } = await stripe.subscriptions.list({ customer: row.stripe_customer_id });
+          for (const subscription of open) {
+            if (["canceled", "incomplete_expired"].includes(subscription.status)) continue;
+            await stripe.subscriptions.cancel(subscription.id);
+          }
+        } catch (error) {
+          // The customer belongs to another Stripe account or was deleted there.
+          if ((error as { code?: string })?.code !== "resource_missing") throw error;
+          customerId = null;
+        }
+        const { error: resetError } = await service.from("billing_customers").update({
+          stripe_customer_id: customerId, stripe_subscription_id: null, status: "none", price_id: null,
+          plan_interval: null, current_period_end: null, cancel_at_period_end: false, updated_at: new Date().toISOString(),
+        }).eq("user_id", user.id);
+        if (resetError) throw new Error(`Could not reset the billing row: ${resetError.message}`);
+      }
+      return json({ ok: true });
+    }
 
     if (body.action === "portal") {
       if (!row?.stripe_customer_id) return json({ error: "You don't have a subscription yet." }, 400);
@@ -76,11 +120,13 @@ Deno.serve(async (req: Request) => {
       }
 
       // Nobody can buy before launch: until then the keys may be Stripe's test
-      // ones, where a made-up card would count as a real subscription.
+      // ones, where a made-up card would count as a real subscription. The
+      // exception is an admin who is testing exactly that.
       const { data: settings, error: settingsError } = await service.from("billing_settings")
         .select("launched_at").eq("id", true).maybeSingle();
       if (settingsError) throw new Error(`Could not read the billing settings: ${settingsError.message}`);
-      if (!settings?.launched_at || new Date(settings.launched_at).getTime() > Date.now()) {
+      const launched = settings?.launched_at && new Date(settings.launched_at).getTime() <= Date.now();
+      if (!launched && !(isTestMode() && await isTesting(userClient))) {
         return json({ error: "Subscriptions aren't available yet.", code: "billing_not_launched" }, 403);
       }
 
