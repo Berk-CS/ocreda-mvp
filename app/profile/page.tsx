@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Navigation from '@/components/Navigation';
 import SidebarMain from '@/components/SidebarMain';
 import LifeGoalProfileSection from '@/components/LifeGoalProfileSection';
+import BillingSection from '@/components/BillingSection';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { useTheme, ThemePreference } from '@/lib/theme-context';
@@ -13,6 +14,7 @@ import { getNotes } from '@/lib/notes-api';
 import { setSampleMode, useSampleMode } from '@/lib/sample-mode';
 import { removeSampleNotes } from '@/lib/sample-vault';
 import { isAdmin } from '@/lib/admin-usage';
+import { useBillingAccess } from '@/lib/billing';
 import Link from 'next/link';
 import {
   Camera,
@@ -48,6 +50,7 @@ export default function ProfilePage() {
   const { preference: themePref, setPreference: setThemePref } = useTheme();
   const aiMode = useAiMode();
   const sampleMode = useSampleMode(user?.id);
+  const billing = useBillingAccess(user?.id);
   const [removingSamples, setRemovingSamples] = useState(false);
   const [samplesMessage, setSamplesMessage] = useState('');
 
@@ -257,6 +260,8 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
+
+          <BillingSection access={billing} />
 
           <LifeGoalProfileSection key={user.id} userId={user.id} />
 

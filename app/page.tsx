@@ -28,6 +28,8 @@ import { isSampleGuide, loadSampleVault, SampleVault } from '@/lib/sample-vault'
 import { listVaults, removeVault, setVaultInRetrieval, Vault } from '@/lib/vaults-api';
 import { FeedbackButton } from '@/components/FeedbackButton';
 import { recordNoteWhyEngagement } from '@/lib/note-why-engagement';
+import { SubscriptionRequiredError, useBillingAccess } from '@/lib/billing';
+import Paywall from '@/components/Paywall';
 
 type MuseMeta = { title: string; description: string; createdAt: string };
 type ProjectPage = { id: string; title: string; content: string; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
@@ -2024,6 +2026,17 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
   const [retrievalError, setRetrievalError] = useState('');
   // Today's AI budget is used up: Try again would only be refused again.
   const [retrievalLimited, setRetrievalLimited] = useState(false);
+  // Free trial over with no subscription: the panel offers the plans instead
+  // of searching. Saved searches still show; only new ones need a plan.
+  const billing = useBillingAccess(userId);
+  const [retrievalPaywalled, setRetrievalPaywalled] = useState(false);
+  const aiLocked = billing?.hasAccess === false || retrievalPaywalled;
+  const lapsed = billing?.status === 'canceled' || billing?.status === 'unpaid';
+  const aiLockedRef = useRef(false);
+  aiLockedRef.current = billing?.hasAccess === false;
+  // A search waits until access is known, so none starts for someone whose trial is over.
+  const billingKnown = billing !== null;
+  useEffect(() => { if (billing?.hasAccess) setRetrievalPaywalled(false); }, [billing]);
   const [retrievalAttempt, setRetrievalAttempt] = useState(0);
   const [retrievalMode, setRetrievalMode] = useState(initialRetrievalMode);
   // Starts false for a note opened just to read it. Retrieval only begins
@@ -2162,6 +2175,8 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
     // A new search runs only when one was asked for.
     const runSearch = () => {
       if (!searchRequested || isSampleGuide(requestNote)) return;
+      if (!billingKnown) return;
+      if (aiLockedRef.current) { setRetrieval(null); setRetrievalPaywalled(true); setRetrievalLoading(false); return; }
       setRetrievalError(''); setRetrievalLimited(false); setRetrievalProgress(null);
       // Empty retrievals and caches whose notes no longer exist are not useful
       // completed searches. Retry instead of leaving the panel blank forever.
@@ -2204,6 +2219,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           // Cancelling is expected when the reader leaves or searches again; it is not an error.
           if (cancel.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
           if (!active) return;
+          if (err instanceof SubscriptionRequiredError) { setRetrievalPaywalled(true); return; }
           if (err instanceof DailyLimitError) { setRetrievalLimited(true); setRetrievalError(err.message); return; }
           setRetrievalError(safeErrorMessage(err, 'Could not retrieve related notes.'));
         })
@@ -2232,7 +2248,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
       else runSearch();
     });
     return cleanup;
-  }, [note.id, requiresDomain, retrievalAttempt, retrievalMode, searchRequested, userId]);
+  }, [note.id, requiresDomain, retrievalAttempt, retrievalMode, searchRequested, userId, billingKnown]);
 
   const wasDomainRequiredRef = useRef(requiresDomain);
   useEffect(() => {
@@ -2732,6 +2748,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
     ].filter(Boolean).join(' · ');
     if (counted) return counted;
     if (insightFailed) return 'Suggestions did not finish';
+    if (aiLocked && !retrieval) return lapsed ? 'Subscription ended' : 'Free trial ended';
     if (retrievalError) return retrievalLimited ? "Today's limit reached" : 'Could not search your notes';
     if (requiresDomain) return 'Choose a Domain for this note';
     return retrieval ? 'Nothing from your notes' : 'Not searched yet';
@@ -3193,7 +3210,8 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
             </div>}
             <div className={`min-h-0 flex-1 overflow-y-auto ${sheetMode ? 'px-5 pb-6' : 'px-6 pb-10 sm:px-12'}`}>
               <div className="max-w-[644px] space-y-4">
-                {retrievalLoading ? <div className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-[#6B6B70]" role="status"><Loader2 className="h-5 w-5 animate-spin text-[#477bea]" /> Finding related notes{retrievalProgress?.agents_total ? ` · ${retrievalProgress.agents_done}/${retrievalProgress.agents_total}` : '…'}</div>
+                {aiLocked && !retrieval && !retrievalLoading ? <Paywall lapsed={lapsed} />
+                  : retrievalLoading ? <div className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-[#6B6B70]" role="status"><Loader2 className="h-5 w-5 animate-spin text-[#477bea]" /> Finding related notes{retrievalProgress?.agents_total ? ` · ${retrievalProgress.agents_done}/${retrievalProgress.agents_total}` : '…'}</div>
                   : retrievalError ? <div className="flex min-h-[360px] flex-col items-center justify-center gap-3.5 text-center" role="alert"><span className="text-[15px] text-[#6B6B70]">{retrievalError}</span>{!retrievalLimited && <button type="button" onClick={() => requestReretrieval('relevant')} className="flex min-h-[40px] items-center gap-2 rounded-[10px] border border-[#D6D6DB] bg-white px-3.5 text-sm font-medium text-[#2B2B2E]"><RefreshCw className="h-4 w-4" /> Try again</button>}</div>
                   : isGuide && !retrieval ? <p className="py-16 text-center text-[15px] leading-relaxed text-[#6B6B70]">This note is a guide, so it isn&apos;t searched. Write a note about something you&apos;re stuck on, and the sample notes that help will show up here.</p>
                   : !retrieval && (noteTooShortForRetrieval || !hasOtherNotes) ? <p className="py-16 text-center text-[15px] leading-relaxed text-[#6B6B70]">{noteTooShortForRetrieval ? `Write at least ${MIN_RELEVANCE_DRAFT_CHARS} characters, then find notes.` : 'Once you have another note, Ocreda can look for connections.'}</p>
@@ -3231,7 +3249,8 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           </header>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-            {retrievalLoading ? <div className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-[#777]" role="status"><Loader2 className="h-5 w-5 animate-spin text-[#477bea]" /> Finding related notes{retrievalProgress?.agents_total ? ` · ${retrievalProgress.agents_done}/${retrievalProgress.agents_total}` : '…'}</div>
+            {aiLocked && !retrieval && !retrievalLoading ? <Paywall lapsed={lapsed} />
+              : retrievalLoading ? <div className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-[#777]" role="status"><Loader2 className="h-5 w-5 animate-spin text-[#477bea]" /> Finding related notes{retrievalProgress?.agents_total ? ` · ${retrievalProgress.agents_done}/${retrievalProgress.agents_total}` : '…'}</div>
               : retrievalError ? <div className="flex min-h-[360px] items-center justify-center text-center" role="alert"><div><h2 className="text-lg font-semibold">{retrievalLimited ? "Today's limit reached" : 'Could not retrieve notes'}</h2><p className="mt-3 max-w-sm text-sm leading-relaxed text-[#777]">{retrievalError}</p>{!retrievalLimited && <button type="button" onClick={() => requestReretrieval('relevant')} className="mt-5 rounded-md bg-[#477bea] px-4 py-2 text-sm text-white hover:bg-[#3d6ed7]">Try again</button>}</div></div>
               : <div className="mx-auto max-w-2xl">
                 <section aria-labelledby="suggestions-heading">

@@ -3,6 +3,7 @@
 import { DragEvent, KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { Check, Download, FileText, Loader as Loader2, Plus, Trash2, X } from 'lucide-react';
 import { extractDocumentText, type DocumentExtractionMethod } from '@/lib/notes-api';
+import { SubscriptionRequiredError } from '@/lib/billing';
 import { importedNoteDate } from '@/lib/import-note-content';
 
 export interface ImportNoteDraft {
@@ -190,7 +191,9 @@ export default function NoteImporter({
           }
         } catch (error) {
           if (process.env.NODE_ENV !== 'production') console.error(`Could not process ${file.name}:`, error);
-          const reason = error instanceof Error ? error.message : 'We couldn\'t read this document. Try another file or export it as PDF.';
+          const reason = error instanceof SubscriptionRequiredError
+            ? 'Reading PDFs and images needs a subscription. Text and Markdown files still import.'
+            : error instanceof Error ? error.message : 'We couldn\'t read this document. Try another file or export it as PDF.';
           failures.push({ fileName: file.name, reason });
         }
       }
