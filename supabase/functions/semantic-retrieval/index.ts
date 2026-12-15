@@ -1,4 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import { aiAccessRefusal } from '../_shared/billing.ts';
 import { authenticateRequest, isAuthenticationError } from '../_shared/auth.ts';
 import { EMBEDDING_MODEL, embeddingTokenUsage, generateSemanticEmbeddingResult } from '../_shared/embeddings.ts';
 import { recordUsageInBackground } from '../_shared/usage.ts';
@@ -41,6 +42,9 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { user, userClient } = await authenticateRequest(req);
+    // Trial over and no subscription: no AI. Checked before any model call.
+    const billingRefusal = await aiAccessRefusal(req);
+    if (billingRefusal) return billingRefusal;
     const body = await req.json().catch(() => ({})) as RetrievalRequest;
     const pageText = typeof body.page_text === 'string' ? body.page_text.trim() : '';
     if (!pageText) return json({ error: 'page_text is required' }, 400);

@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import SiteFooter from '@/components/SiteFooter';
+import { ACCOUNT_DELETED_FLAG } from '@/lib/account';
 import { useAuth } from '@/lib/auth-context';
 import { readPendingShare } from '@/lib/sharing-api';
 import { Loader as Loader2 } from 'lucide-react';
@@ -39,6 +41,15 @@ export default function AuthPage() {
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [accountDeleted, setAccountDeleted] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem(ACCOUNT_DELETED_FLAG) !== '1') return;
+      setAccountDeleted(true);
+      sessionStorage.removeItem(ACCOUNT_DELETED_FLAG);
+    } catch { /* storage off: no message */ }
+  }, []);
 
   useEffect(() => {
     if (!loading && user) {
@@ -84,7 +95,8 @@ export default function AuthPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
+    <div className="flex min-h-[100dvh] flex-col bg-background">
+      <main className="flex flex-1 items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center mb-8">
           <div className="w-12 h-12 flex items-center justify-center mb-4">
@@ -93,6 +105,10 @@ export default function AuthPage() {
           <h1 className="text-2xl font-bold text-foreground">Access Ocreda</h1>
           <p className="text-sm text-muted-foreground mt-1">You don’t look for your notes, they come to you</p>
         </div>
+
+        {accountDeleted && (
+          <p className="mb-4 px-3 py-2.5 rounded-lg border border-border bg-card text-sm text-foreground leading-snug" role="status">Your account and notes have been deleted.</p>
+        )}
 
         {error && (
           <div className="mb-4 px-3 py-2.5 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive leading-snug">
@@ -137,7 +153,13 @@ export default function AuthPage() {
             Continue
           </button>
         </form>
+
+        <p className="mt-5 text-center text-[13px] leading-relaxed text-muted-foreground">
+          By continuing, you agree to the <a href="/terms" className="text-foreground underline underline-offset-2">Terms</a> and the <a href="/privacy" className="text-foreground underline underline-offset-2">Privacy Policy</a>.
+        </p>
       </div>
+      </main>
+      <SiteFooter />
     </div>
   );
 }

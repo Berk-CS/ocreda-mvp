@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { aiAccessRefusal } from "../_shared/billing.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   addTokenUsage,
@@ -438,6 +439,9 @@ Deno.serve(async (req: Request) => {
 
     const { data: userData, error: userErr } = await supabase.auth.getUser();
     if (userErr || !userData.user) return json({ error: "Invalid or expired session" }, 401);
+    // Trial over and no subscription: no AI. Checked before any model call.
+    const billingRefusal = await aiAccessRefusal(req);
+    if (billingRefusal) return billingRefusal;
     const userId = userData.user.id;
 
     const body = await req.json().catch(() => null);

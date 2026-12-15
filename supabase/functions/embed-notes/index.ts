@@ -147,9 +147,7 @@ Deno.serve(async (req: Request) => {
           noteTitle(note.raw_text),
         );
         addTokenUsage(usage, embeddingTokenUsage(embeddingResult));
-        const { data: saved, error: saveError } = await service
-          .from("notes")
-          .update({
+        const saved = await saveIfUnchanged(service, user.id, note.id, note.raw_text, {
             semantic_embedding: embeddingResult.values,
             embedding_provider: EMBEDDING_PROVIDER,
             embedding_model: EMBEDDING_MODEL,
@@ -166,13 +164,7 @@ Deno.serve(async (req: Request) => {
                 token_count: embeddingResult.tokenCount,
                 token_count_method: "qwen-prompt-v1",
               }),
-          })
-          .eq("id", note.id)
-          .eq("user_id", user.id)
-          .eq("raw_text", note.raw_text)
-          .select("id")
-          .maybeSingle();
-        if (saveError) throw saveError;
+          });
         results.push(
           saved
             ? { note_id: note.id, status: "ready", version: EMBEDDING_VERSION }
@@ -186,9 +178,7 @@ Deno.serve(async (req: Request) => {
         const message = error instanceof Error
           ? error.message.slice(0, 1000)
           : "Embedding failed";
-        const { data: failedNote } = await service
-          .from("notes")
-          .update({
+        const failedNote = await saveIfUnchanged(service, user.id, note.id, note.raw_text, {
             embedding_status: "failed",
             embedding_error: message,
             embedding_started_at: null,
@@ -196,12 +186,7 @@ Deno.serve(async (req: Request) => {
             embedding_model: EMBEDDING_MODEL,
             embedding_dimension: EMBEDDING_DIMENSION,
             embedding_version: EMBEDDING_VERSION,
-          })
-          .eq("id", note.id)
-          .eq("user_id", user.id)
-          .eq("raw_text", note.raw_text)
-          .select("id")
-          .maybeSingle();
+          }).catch(() => false);
         results.push(
           failedNote
             ? { note_id: note.id, status: "failed", error: message }
@@ -233,3 +218,38 @@ Deno.serve(async (req: Request) => {
     return json({ error: message }, 500);
   }
 });
+
+/**
+ * Writes only if the note still has the text that was embedded. The text is
+ * compared here rather than in the update's filter: a filter travels in the
+ * request's address, and a long note (over about 20,000 characters) made that
+ * address too long for the database to accept, so those notes could never be
+ * saved. updated_at moves on every write to a note, so filtering on it
+ * catches an edit made in between.
+ */
+async function saveIfUnchanged(
+  service: ReturnType<typeof createClient>,
+  userId: string,
+  noteId: string,
+  rawText: string,
+  fields: Record<string, unknown>,
+): Promise<boolean> {
+  const { data: current, error: readError } = await service
+    .from("notes")
+    .select("raw_text, updated_at")
+    .eq("id", noteId)
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (readError) throw readError;
+  if (!current || current.raw_text !== rawText) return false;
+  const { data, error } = await service
+    .from("notes")
+    .update(fields)
+    .eq("id", noteId)
+    .eq("user_id", userId)
+    .eq("updated_at", current.updated_at)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}

@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { aiAccessRefusal } from "../_shared/billing.ts";
 import { BEST_MODEL, corsHeaders, extractJson, generateWithGeminiResult } from "../_shared/gemini.ts";
 import { isAuthenticationError, verifiedUserId } from "../_shared/auth.ts";
 import { recordUsageInBackground } from "../_shared/usage.ts";
@@ -10,6 +11,9 @@ Deno.serve(async (req: Request) => {
     // Signed-in people only: this spends AI credit, and the public key alone
     // must not be enough to do that.
     const userId = await verifiedUserId(req);
+    // Trial over and no subscription: no AI. Checked before any model call.
+    const billingRefusal = await aiAccessRefusal(req);
+    if (billingRefusal) return billingRefusal;
     const { answers, corpus } = await req.json() as {
       answers: string[];
       corpus: Array<{ id: string; title: string | null; body: string }>;

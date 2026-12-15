@@ -22,9 +22,22 @@ import {
 import { readRelevanceResponse } from './relevance-stream';
 import { getAiMode } from './ai-mode';
 import { getSampleMode } from './sample-mode';
+import { notifyBillingChanged, SubscriptionRequiredError } from './billing';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+
+/**
+ * The server refuses AI features with a 402 once the free trial is over and
+ * there is no subscription. Throws SubscriptionRequiredError for the screen to
+ * show the subscribe choice, and tells the app access has changed.
+ */
+async function throwIfSubscriptionRequired(response: Response): Promise<void> {
+  if (response.status !== 402) return;
+  const payload = await response.clone().json().catch(() => null) as Record<string, unknown> | null;
+  notifyBillingChanged();
+  throw new SubscriptionRequiredError(typeof payload?.error === 'string' ? payload.error : undefined);
+}
 
 export type DocumentExtractionMethod = 'ocr' | 'document';
 
@@ -118,6 +131,7 @@ export async function extractDocumentText(
     if (process.env.NODE_ENV !== 'production') console.error('Document extraction request failed:', error);
     throw new Error('We couldn\'t process this document right now. Please try again.');
   }
+  await throwIfSubscriptionRequired(response);
   const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
   if (!response.ok) {
     if (process.env.NODE_ENV !== 'production') {
@@ -327,6 +341,7 @@ export async function getGuidedChatReaction(previousAnswer: string, nextQuestion
     },
     body: JSON.stringify({ previous_answer: previousAnswer, next_question: nextQuestion }),
   });
+  await throwIfSubscriptionRequired(response);
   if (!response.ok) throw new Error(await response.text());
   const data = await response.json();
   return data.message;
@@ -350,6 +365,7 @@ export async function extractGuidedNotes(answers: string[], corpus: Note[]): Pro
       corpus: corpus.map((note) => ({ id: note.id, title: note.summary, body: note.raw_text })),
     }),
   });
+  await throwIfSubscriptionRequired(response);
   if (!response.ok) throw new Error(await response.text());
   const data = await response.json();
   const corpusIds = new Set(corpus.map((note) => note.id));
@@ -444,6 +460,7 @@ export async function processNote(noteId: string): Promise<{ relations_count: nu
     // The server takes the user from the login token above, never from the body.
     body: JSON.stringify({ note_id: noteId }),
   });
+  await throwIfSubscriptionRequired(response);
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
@@ -600,6 +617,7 @@ export async function findSimilarNotes(
     throw new Error("We couldn't search your notes right now. Please try again.");
   }
 
+  await throwIfSubscriptionRequired(response);
   const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
@@ -723,6 +741,7 @@ export async function findRelevantNotes(
     throw new Error("We couldn't search your notes right now. Please try again.");
   }
 
+  await throwIfSubscriptionRequired(response);
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       throw new Error('Your session has expired. Sign in again to search your notes.');
@@ -759,6 +778,7 @@ export async function handleMessage(rawText: string): Promise<
     },
     body: JSON.stringify({ raw_text: rawText, local_date: getLocalDateString(), samples: getSampleMode(getOwnerId()) }),
   });
+  await throwIfSubscriptionRequired(response);
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }
@@ -856,6 +876,7 @@ export async function sendChatMessage(
       samples: getSampleMode(getOwnerId()),
     }),
   });
+  await throwIfSubscriptionRequired(response);
   if (!response.ok) throw new Error(await response.text());
   return response.json();
 }

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Navigation from '@/components/Navigation';
 import SidebarMain from '@/components/SidebarMain';
 import LifeGoalProfileSection from '@/components/LifeGoalProfileSection';
+import BillingSection from '@/components/BillingSection';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 import { useTheme, ThemePreference } from '@/lib/theme-context';
@@ -13,6 +14,8 @@ import { getNotes } from '@/lib/notes-api';
 import { setSampleMode, useSampleMode } from '@/lib/sample-mode';
 import { removeSampleNotes } from '@/lib/sample-vault';
 import { isAdmin } from '@/lib/admin-usage';
+import { useBillingAccess } from '@/lib/billing';
+import { deleteAccount } from '@/lib/account';
 import Link from 'next/link';
 import {
   Camera,
@@ -48,6 +51,7 @@ export default function ProfilePage() {
   const { preference: themePref, setPreference: setThemePref } = useTheme();
   const aiMode = useAiMode();
   const sampleMode = useSampleMode(user?.id);
+  const billing = useBillingAccess(user?.id);
   const [removingSamples, setRemovingSamples] = useState(false);
   const [samplesMessage, setSamplesMessage] = useState('');
 
@@ -74,6 +78,7 @@ export default function ProfilePage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const loadProfile = useCallback(async () => {
     if (!user) return;
@@ -170,10 +175,16 @@ export default function ProfilePage() {
   };
 
   const handleDeleteAccount = async () => {
-    if (deleteConfirmText !== 'DELETE') return;
+    if (deleteConfirmText !== 'DELETE' || !user) return;
     setDeletingAccount(true);
-    await signOut();
-    router.replace('/auth');
+    setDeleteError('');
+    try {
+      await deleteAccount(user.id);
+      router.replace('/auth');
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "We couldn't delete your account. Please try again.");
+      setDeletingAccount(false);
+    }
   };
 
   if (!user) return null;
@@ -257,6 +268,8 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
+
+          <BillingSection access={billing} />
 
           <LifeGoalProfileSection key={user.id} userId={user.id} />
 
@@ -407,17 +420,26 @@ export default function ProfilePage() {
               <div className="bg-destructive/5 border border-destructive/20 rounded-xl p-4 space-y-3">
                 <p className="text-sm font-medium text-destructive">Delete account permanently?</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  This will sign you out. All your notes and data stored in this app will be lost. Type <strong>DELETE</strong> to confirm.
+                  This deletes your account, all your notes and your shared links. It can&apos;t be undone. Notes that other people already saved from your links stay with them.
                 </p>
+                {(billing?.reason === 'subscribed' || billing?.reason === 'past_due') && (
+                  <p className="text-xs text-foreground leading-relaxed">
+                    <strong>Your subscription ends right away</strong> and you won&apos;t be charged again, but you lose the time you&apos;ve already paid for. To use that time first, cancel your plan in Manage billing instead.
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">Type <strong>DELETE</strong> to confirm.</p>
                 <input
                   value={deleteConfirmText}
                   onChange={(e) => setDeleteConfirmText(e.target.value)}
                   placeholder="Type DELETE to confirm"
+                  aria-label="Type DELETE to confirm"
+                  disabled={deletingAccount}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-border bg-background focus:outline-none focus:ring-2 focus:ring-destructive/20 focus:border-destructive/40 transition-all"
                 />
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => { setShowDeleteConfirm(false); setDeleteConfirmText(''); }}
+                    onClick={() => { setShowDeleteConfirm(false); setDeleteConfirmText(''); setDeleteError(''); }}
+                    disabled={deletingAccount}
                     className="text-xs text-muted-foreground hover:text-foreground px-3 py-2 rounded-lg border border-border hover:bg-accent transition-all"
                   >
                     Cancel
@@ -428,9 +450,10 @@ export default function ProfilePage() {
                     className="flex items-center gap-1.5 text-xs text-white bg-destructive hover:bg-destructive/90 px-3 py-2 rounded-lg transition-all disabled:opacity-40"
                   >
                     {deletingAccount ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
-                    Delete Account
+                    {deletingAccount ? 'Deleting…' : 'Delete Account'}
                   </button>
                 </div>
+                {deleteError && <p className="text-xs text-destructive" role="alert">{deleteError}</p>}
               </div>
             )}
           </div>

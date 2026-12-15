@@ -78,6 +78,24 @@ function isRetryable(error) {
 }
 
 /**
+ * Writes only if the note still has the text that was embedded. The text is
+ * compared here rather than in the update's filter: a filter travels in the
+ * request's address, and a long note (over about 20,000 characters) made that
+ * address too long for the database to accept. updated_at moves on every
+ * write to a note, so filtering on it catches an edit made in between.
+ */
+async function saveIfUnchanged(supabase, note, fields, action) {
+  const { data: current, error: readError } = await supabase.from('notes')
+    .select('raw_text, updated_at').eq('id', note.id).maybeSingle();
+  if (readError) throw new Error(`Could not ${action} note ${note.id}: ${readError.message}`);
+  if (!current || current.raw_text !== note.raw_text) return false;
+  const { data, error } = await supabase.from('notes').update(fields)
+    .eq('id', note.id).eq('updated_at', current.updated_at).select('id').maybeSingle();
+  if (error) throw new Error(`Could not ${action} note ${note.id}: ${error.message}`);
+  return Boolean(data);
+}
+
+/**
  * The database side, kept apart so it can be swapped for a fake in a test.
  * Notes are read in id order after the last id seen: rows change status as
  * they are embedded, so offset paging would skip some.
@@ -93,15 +111,10 @@ function supabaseNotesStore(supabase, version) {
       return data ?? [];
     },
     async saveReady(note, fields) {
-      const { data, error } = await supabase.from('notes').update(fields)
-        .eq('id', note.id).eq('raw_text', note.raw_text).select('id').maybeSingle();
-      if (error) throw new Error(`Could not save note ${note.id}: ${error.message}`);
-      return Boolean(data);
+      return saveIfUnchanged(supabase, note, fields, 'save');
     },
     async saveFailed(note, fields) {
-      const { error } = await supabase.from('notes').update(fields)
-        .eq('id', note.id).eq('raw_text', note.raw_text);
-      if (error) throw new Error(`Could not mark note ${note.id} as failed: ${error.message}`);
+      await saveIfUnchanged(supabase, note, fields, 'mark as failed');
     },
   };
 }
@@ -158,7 +171,7 @@ async function embedAllNotes({ store, embeddings, apiKey, dryRun = false, limit 
         return;
       } catch (error) {
         lastError = error;
-        if (/^Could not save/.test(error?.message ?? '') || !isRetryable(error) || attempt === MAX_TRIES) break;
+        if (/^Could not (save|mark)/.test(error?.message ?? '') || !isRetryable(error) || attempt === MAX_TRIES) break;
         await sleep(1500 * 2 ** (attempt - 1));
       }
     }

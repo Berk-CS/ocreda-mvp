@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { aiAccessRefusal } from "../_shared/billing.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { addTokenUsage, BEST_MODEL, corsHeaders, emptyTokenUsage, readUsage, type TokenUsage } from "../_shared/gemini.ts";
 import { recordUsageInBackground, type UsageStatus } from "../_shared/usage.ts";
@@ -117,6 +118,9 @@ Deno.serve(async (req: Request) => {
     );
     const { data: authData, error: authError } = await supabase.auth.getUser(token);
     if (authError || !authData.user) return response({ error: "Invalid or expired session" }, 401);
+    // Trial over and no subscription: no AI. Checked before any model call.
+    const billingRefusal = await aiAccessRefusal(req);
+    if (billingRefusal) return billingRefusal;
 
     const { file_name, mime_type, data } = await req.json() as ExtractDocumentRequest;
     if (!file_name || !mime_type || !data) return response({ error: "File name, type, and data are required" }, 400);

@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { aiAccessRefusal } from "../_shared/billing.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { isAuthenticationError, verifiedUserId } from "../_shared/auth.ts";
 import { BEST_MODEL, corsHeaders, generateWithGeminiResult, GeminiMessage } from "../_shared/gemini.ts";
@@ -26,6 +27,9 @@ Deno.serve(async (req: Request) => {
     // body: this client bypasses row-level security, so every query below is
     // scoped to this id by hand.
     const user_id = await verifiedUserId(req);
+    // Trial over and no subscription: no AI. Checked before any model call.
+    const billingRefusal = await aiAccessRefusal(req);
+    if (billingRefusal) return billingRefusal;
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!

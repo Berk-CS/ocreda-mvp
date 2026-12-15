@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { ConversationMessage } from '@/lib/types';
 import { sendChatMessage } from '@/lib/notes-api';
+import { SubscriptionRequiredError } from '@/lib/billing';
 import { Send, Sparkles, User, BookOpen, Loader as Loader2 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -200,7 +201,8 @@ export default function ConversationThread({
       });
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== tempUserMsg.id));
-      setError(err instanceof Error ? err.message : 'Failed to send message');
+      setError(err instanceof SubscriptionRequiredError ? `${err.message} You can subscribe from your profile.`
+        : err instanceof Error ? err.message : 'Failed to send message');
     } finally {
       setSending(false);
       setTimeout(() => inputRef.current?.focus(), 50);

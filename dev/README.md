@@ -30,6 +30,7 @@ warning naming both keys. Never set the key in the terminal for this project.
 | Supabase Auth | a fake signed-in user (`LOCAL_USER`) |
 | `notes` table in Postgres | `localStorage`, key `ocreda-local-notes` |
 | `find-relevant-notes` Edge Function | `app/api/find-relevant-notes` → `local-relevance-route.ts` |
+| Stripe Checkout and billing portal | `app/local-billing`, with the fake plan in `local-billing.ts` (Profile → Plan → Test a status) |
 
 The relevance search runs the **same** fan-out as production — it imports
 `supabase/functions/_shared/relevance.ts` directly. The only difference is that
@@ -50,8 +51,8 @@ to read them from.
 Two deletes and one grep:
 
 ```bash
-rm -rf dev app/api/find-relevant-notes
-grep -rn "DEV-LOCAL-MODE" app lib
+rm -rf dev app/api/find-relevant-notes app/local-billing
+grep -rn "DEV-LOCAL-MODE" app lib components
 ```
 
 The grep lists every remaining line — 20 of them, across four files. Each is a

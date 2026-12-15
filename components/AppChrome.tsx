@@ -6,7 +6,7 @@ import { useAuth } from '@/lib/auth-context';
 import LifeGoalOnboarding from './LifeGoalOnboarding';
 
 // '/s/' is a shared link, which opens without an account ('/sharing' does not match it).
-const PUBLIC_PATHS = ['/auth', '/s/'];
+const PUBLIC_PATHS = ['/auth', '/s/', '/pricing'];
 
 export default function AppChrome({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();

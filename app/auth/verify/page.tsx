@@ -64,7 +64,7 @@ function VerifyPageInner() {
           </div>
           <h1 className="text-lg font-semibold text-foreground">Verification link sent</h1>
           <p className="text-sm text-muted-foreground leading-relaxed">
-            We sent a sign-in link to <span className="font-medium text-foreground">{email}</span>.
+            We sent a sign-in link to <span data-clarity-mask="True" className="font-medium text-foreground">{email}</span>.
             Click the link in the email to continue.
           </p>
 
