@@ -1346,7 +1346,6 @@ export const FAILED_INSIGHT: InsightOutcome = { insights: [], goal_suggestions: 
 export const MAX_INSIGHTS = 3;
 export const MAX_DOMAIN_CONTEXT_NOTES = 10;
 const MAX_CONTEXT_NOTE_CHARS = 200;
-const MAX_ANCHOR_CHARS = 240;
 const MIN_ANCHOR_CHARS = 8;
 const MAX_INSIGHT_TEXT_CHARS = 420;
 /** A quote inside the card's sentence is a phrase, not a paragraph. */
@@ -1612,12 +1611,12 @@ KIND - pick exactly one, by what the past notes actually offer:
 "extension" - a past note holds a fact or detail that makes the note being written more complete.
 "contradiction" - the note being written goes against a decision or belief they wrote down before. Point out the change; do not judge it.
 "pattern" - the same thing has happened or shown up before, and the note being written is another instance of it.
-ANCHOR - copy, word for word, the key part of the sentence in the note being written that needs this card, at most 25 words${byIdea ? ", taken from inside the idea it is about" : ""}: the words that ask the question, state the problem, or make the claim. Copy it exactly: do not paraphrase, fix typos, or add quotation marks. Two insights never share or overlap an anchor.
+ANCHOR - copy, word for word, the part of the note being written that needs this card${byIdea ? ", taken from inside the idea it is about" : ""}: the words that ask the question, state the problem, or make the claim. There is no length limit: take a phrase when a phrase says it, or every sentence of the idea that the card speaks to, but nothing the card does not speak to. Copy it exactly: do not paraphrase, fix typos, or add quotation marks. Two insights never share or overlap an anchor.
 TEXT - one short sentence, written by you, with their past words placed inside it as {1}, {2}, ... in the order of QUOTES. Write only the connecting words; the quotes carry the content. Say where or with whom it was if that helps them place it, but never write a date or a day: the card already shows when each note was written. Never put your own paraphrase in quotation marks, and never restate the note being written. Examples: "Your weekend test got {1}, with {2}." / "The same manager told you they {1}. That's a turnover problem too, and you had {2}."
 QUOTES - one entry per placeholder used in TEXT or EVIDENCE, numbered in the order of first use: the ID of the past note and the exact words copied from its Text, 3 to 15 words: only the phrase that carries the point, not the sentence around it. Copy them character for character; never shorten them in the middle, fix them, or reword them. Never quote a Title, and never quote a whole note: the card names the note for them, so a quote only needs the part that matters.
 ANSWER - for "solution" and "extension" only: the exact words from a past note's Text that answer the question or add the detail, copied word for word, with the ID of that note. Take only what answers it, usually one sentence and at most 40 words, never the Title and never the whole note. For a solution this is the answer itself and nothing else.
 SOLUTION - required on every "solution" card, and only there: one sentence in your own plain words saying what to do about the problem. It is the card's headline, the first thing they read, so it is the conclusion that all the past notes this card rests on add up to, not a rewording of one of them. When more than one related note speaks to the same problem (a time it worked, a lesson, advice they recorded, what happened when they waited), rest the card on all of them and draw them together into one answer; when only one note speaks to it, one is fine. It must make sense as the answer to that problem on its own: name their situation and the step to take ("In your next tester calls, ask what they actually did last week instead of whether they would use it."). For an outbound solution, it says what to do about the earlier note's problem. This is the one line you write in your own words: do not copy ANSWER, do not put anything in quotation marks, and add nothing the past notes do not support.
-IDEA -for "helps" only: a short phrase, in plain words, that completes "Might help to ...", starting with a lowercase verb, such as "say the price and just wait".
+IDEA -for "helps" only: a short phrase, in plain words, that completes "Might help to ...", starting with a lowercase verb, such as "say the price and just wait". It is the card's headline, the first thing they read, so it is the step that all the past notes this card rests on add up to, not a rewording of one of them. When more than one related note points to the same step (a time it worked, a lesson, advice they recorded), rest the card on all of them and draw them together into one step; when only one note speaks to it, one is fine.
 PATTERN - for "pattern" only: one or two short sentences naming what repeats, such as "Both times, price was what they said. Trust was what they asked about."
 NOTE_IDS - the IDs of the past notes this insight rests on, only from the list given.
 EVIDENCE - one entry per past note in NOTE_IDS, in the order they matter, showing what each one brings and why it came back now:
@@ -1781,7 +1780,7 @@ export function parseInsightResponse(
     const conflict = conflicts.find((item) => item?.index === index && typeof item.anchor === "string");
     if (!conflict) continue;
     const span = findAnchor(draft, conflict.anchor);
-    if (!span || span.end - span.start > MAX_ANCHOR_CHARS || spans.some((taken) => span.start < taken.end && taken.start < span.end)) continue;
+    if (!span || spans.some((taken) => span.start < taken.end && taken.start < span.end)) continue;
     const source = [decision.noteId, ...decision.relatedNoteIds].find((id) => allowedNoteIds.has(id));
     if (!source) continue;
     const date = new Date(decision.decidedAt);
@@ -1896,8 +1895,8 @@ export function parseInsightResponse(
     }
 
     const quoted = typeof card.anchor === "string" ? card.anchor : "";
-    const found = findAnchor(draft, quoted.slice(0, MAX_ANCHOR_CHARS * 2));
-    const span = found && found.end - found.start <= MAX_ANCHOR_CHARS ? found : null;
+    // No length cap: an anchor may be a phrase or a whole idea (Dec 15).
+    const span = findAnchor(draft, quoted);
     if (span && spans.some((taken) => span.start < taken.end && taken.start < span.end)) { drop("anchor_overlaps_another_card"); continue; }
     const sectionId = sectionFor(span, noteIds);
     // A part of the draft that is itself a solution is never handed one.
