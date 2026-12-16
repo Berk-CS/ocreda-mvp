@@ -146,6 +146,14 @@ export interface RelevanceResult {
    * problem note. See applyCardRules.
    */
   solved_problem_note_id?: string;
+  /**
+   * The agent said the note helps the draft, but the draft is itself a
+   * solution, so the code turned it around: the draft answers this note. The
+   * agent's explanation may still read the old way. See applyCardRules.
+   */
+  direction_flipped?: boolean;
+  /** The agent gave no direction, so "inbound" is a guess. */
+  direction_guessed?: boolean;
 }
 
 export function truncate(text: string, limit: number): string {
@@ -593,13 +601,17 @@ export function parseAgentResponse(
     const matchedText = typeof row.matched_text === "string" ? row.matched_text.trim() : "";
 
     seen.add(noteId);
+    const givenDirection = DIRECTIONS.includes(row.direction as Direction) ? (row.direction as Direction) : null;
     results.push({
       note_id: noteId,
       level,
       relevance_score: rankValueOfLevel(level),
       relation_type: relationType,
-      // Most matches bring something to the draft, so that is the safe default.
-      direction: DIRECTIONS.includes(row.direction as Direction) ? (row.direction as Direction) : "inbound",
+      // Most matches bring something to the draft, so that is the default when
+      // the agent left it out. Flagged, because for a draft that is itself a
+      // lesson it is the wrong way round (applyCardRules turns it around).
+      direction: givenDirection ?? "inbound",
+      ...(givenDirection ? {} : { direction_guessed: true }),
       gist: truncate(gist, MAX_GIST_CHARS),
       explanation: truncate(explanation, MAX_EXPLANATION_CHARS),
       matched_text: truncate(matchedText, 500),
@@ -802,6 +814,14 @@ export interface SearchFunnel {
   dropped_by_rules?: CardRulesOutcome["dropped"];
   /** Notes added by applyCardRules because they solved an earlier problem that matched. */
   added_solvers?: number;
+  /** Matches applyCardRules turned around (an agent read a solution's match backwards). */
+  flipped?: number;
+  /** Matches whose direction an agent left out. */
+  direction_guessed?: number;
+  /** Cards the insight call wrote that the checks then dropped, by reason. */
+  cards_dropped?: Record<string, number>;
+  /** Cards whose own content set their direction against what the agents said. */
+  cards_redirected?: number;
 }
 
 export function searchFunnel(
@@ -809,7 +829,7 @@ export function searchFunnel(
   kept: RelevanceResult[],
   cutByCap: RelevanceResult[],
   insight: InsightOutcome | null,
-  rules?: Pick<CardRulesOutcome, "dropped" | "added_solvers">,
+  rules?: Pick<CardRulesOutcome, "dropped" | "added_solvers" | "flipped" | "guessed">,
 ): SearchFunnel {
   const below_bar: Partial<Record<RelationType, number[]>> = {};
   let belowCount = 0;
@@ -828,7 +848,8 @@ export function searchFunnel(
     cut_by_cap: cutByCap.map((result) => result.level),
     kept: kept.length,
     cards: insight && !insight.failed ? insight.insights.length : null,
-    ...(rules ? { dropped_by_rules: rules.dropped, added_solvers: rules.added_solvers } : {}),
+    ...(rules ? { dropped_by_rules: rules.dropped, added_solvers: rules.added_solvers, flipped: rules.flipped, direction_guessed: rules.guessed } : {}),
+    ...(insight?.checks ? { cards_dropped: insight.checks.dropped, cards_redirected: insight.checks.redirected } : {}),
   };
 }
 
@@ -1057,7 +1078,11 @@ export interface CardRulesOutcome {
   results: RelevanceResult[];
   /** The sections, with any kind the split left out inferred. */
   sections: DraftSection[];
-  dropped: { help_for_solution: number; already_settled: number; turned_down: number; onto_shared: number };
+  dropped: { already_settled: number; turned_down: number; onto_shared: number };
+  /** Matches turned around because the agent read a solution's match backwards (rule 1). */
+  flipped: number;
+  /** Matches whose direction the agent left out, so it was guessed. */
+  guessed: number;
   /** Notes added because they solved an earlier problem that matched. */
   added_solvers: number;
 }
@@ -1066,9 +1091,11 @@ export interface CardRulesOutcome {
  * Rules applied to the merged matches before any card is written:
  *
  * 1. A solution gets no solutions. In an idea that is itself a solution or a
- *    lesson, inbound "solves" and "helps" matches are dropped: there is
- *    nothing in it to fix. Its outbound matches (earlier problems it answers)
- *    stay.
+ *    lesson there is nothing to fix, so an inbound "solves" or "helps" match
+ *    means the agent read the pair backwards: the draft is the answer and the
+ *    note is the problem. Such a match is turned around to outbound rather
+ *    than dropped (Dec 15: dropping it lost the best card a lesson could get,
+ *    on 2 of 3 refreshes of a tester note).
  * 2. One solution per situation. An outbound "solves" or "helps" match is
  *    dropped when the person already settled that part of the earlier note
  *    with a different note. A solution note itself can still be offered to
@@ -1088,8 +1115,16 @@ export function applyCardRules({ draft, results, sections: given, notes, history
   const sections = inferIdeaKinds(given, results);
   const textById = new Map(notes.map((note) => [note.id, note.raw_text]));
   const sharedIds = new Set(notes.filter((note) => note.shared_by).map((note) => note.id));
-  const dropped = { help_for_solution: 0, already_settled: 0, turned_down: 0, onto_shared: 0 };
+  const dropped = { already_settled: 0, turned_down: 0, onto_shared: 0 };
   const helping = (result: RelevanceResult) => result.relation_type === "solves" || result.relation_type === "helps";
+  let flipped = 0;
+  const guessed = results.filter((result) => result.direction_guessed).length;
+  // Rule 1 first, so the rules below see each match the right way round.
+  const oriented = results.map((result) => {
+    if (result.direction !== "inbound" || !helping(result) || !isSolutionSection(sections, result.section_id)) return result;
+    flipped++;
+    return { ...result, direction: "outbound" as Direction, direction_flipped: true };
+  });
 
   // Which section of this draft each rejection on it was about. A passage no
   // longer in the draft says nothing about where, so it covers every section.
@@ -1100,13 +1135,9 @@ export function applyCardRules({ draft, results, sections: given, notes, history
       return { note_ids: item.note_ids, section_id: span ? sectionAt(sections, span.start)?.id ?? null : null };
     });
 
-  const kept = results.filter((result) => {
+  const kept = oriented.filter((result) => {
     if (result.direction === "outbound" && sharedIds.has(result.note_id)) {
       dropped.onto_shared++;
-      return false;
-    }
-    if (result.direction === "inbound" && helping(result) && isSolutionSection(sections, result.section_id)) {
-      dropped.help_for_solution++;
       return false;
     }
     if (result.direction === "outbound" && helping(result)) {
@@ -1177,7 +1208,7 @@ export function applyCardRules({ draft, results, sections: given, notes, history
     });
   }
 
-  return { results: out, sections, dropped, added_solvers: addedSolvers };
+  return { results: out, sections, dropped, flipped, guessed, added_solvers: addedSolvers };
 }
 
 // ------------------------------------------------------------------ insight
@@ -1295,6 +1326,12 @@ export interface InsightOutcome {
    * empty list, which means the model looked and found nothing worth saying.
    */
   failed: boolean;
+  /**
+   * What the checks did to the cards the model wrote, for the logs only:
+   * cards dropped, by reason, and cards whose own content set their direction
+   * against the agents'. Absent when the call was skipped or failed.
+   */
+  checks?: { dropped: Record<string, number>; redirected: number };
 }
 
 /** No strong matches, so the insight call never ran. */
@@ -1524,7 +1561,7 @@ export function buildInsightPrompt({ draft, context, recentNotes, matches, secti
   const related = matches
     .map(({ note, result }) => {
       const { title, text } = splitNoteTitle(note.raw_text);
-      return `ID: ${note.id}\nTitle: ${title || "(none)"}\nWritten: ${note.created_at.slice(0, 10)}${note.shared_by ? `\nWritten by: ${truncate(note.shared_by.replace(/\s+/g, " ").trim(), 80)} (someone else, who shared this note with them)` : ""}${ideaLine(result)}\nDirection: ${result.direction === "outbound" ? "outbound (the note being written helps this one)" : "inbound (this note helps the one being written)"}\nHow it relates: ${result.relation_type} - ${result.explanation}${solvedBeforeLine(result)}${turnedDownLines(note.id)}\nText:\n${text}`;
+      return `ID: ${note.id}\nTitle: ${title || "(none)"}\nWritten: ${note.created_at.slice(0, 10)}${note.shared_by ? `\nWritten by: ${truncate(note.shared_by.replace(/\s+/g, " ").trim(), 80)} (someone else, who shared this note with them)` : ""}${ideaLine(result)}\nDirection: ${result.direction === "outbound" ? `outbound (the note being written helps this one)${result.direction_flipped ? `. The search first read it the other way round; it was corrected because the note being written is itself a solution, so ignore any wording below that says this note helps it` : ""}` : "inbound (this note helps the one being written)"}\nHow it relates: ${result.relation_type} - ${result.explanation}${solvedBeforeLine(result)}${turnedDownLines(note.id)}\nText:\n${text}`;
     })
     .join("\n\n---\n\n");
   const solutionIdeas = sections.filter((section) => section.kind === "solution");
@@ -1761,9 +1798,13 @@ export function parseInsightResponse(
       decision_reminder: true, direction: "inbound", note_ids: [source], section_id: sectionFor(span, [source]),
     });
   }
+  // Why cards the model wrote were not shown, for the logs (no note text).
+  const dropped: Record<string, number> = {};
+  const drop = (reason: string) => { dropped[reason] = (dropped[reason] ?? 0) + 1; };
+  let redirected = 0;
   for (const entry of cards) {
-    if (insights.length >= maxInsights) break;
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    if (insights.length >= maxInsights) { drop("over_limit"); continue; }
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) { drop("unreadable"); continue; }
     const card = entry as Record<string, unknown>;
 
     // The sentence keeps only placeholders whose quote is really in its note,
@@ -1791,7 +1832,8 @@ export function parseInsightResponse(
       return cleaned.replace(/\{(\d+)\}/g, (_match, digits: string) => `{${renumbered.get(Number(digits) - 1)}}`);
     };
     const text = withQuotes(card.text, MAX_INSIGHT_TEXT_CHARS);
-    if (!text || quotes.length === 0 || seenText.has(text.toLowerCase())) continue;
+    if (!text || quotes.length === 0) { drop("quote_not_in_note"); continue; }
+    if (seenText.has(text.toLowerCase())) { drop("duplicate"); continue; }
 
     const listedIds = Array.isArray(card.note_ids)
       ? card.note_ids.filter((id): id is string => typeof id === "string" && allowedNoteIds.has(id))
@@ -1804,12 +1846,24 @@ export function parseInsightResponse(
       ...(answerQuote ? [answerQuote.note_id] : []),
       ...(problemQuote ? [problemQuote.note_id] : []),
     ])];
-    const direction: Direction = noteIds.length > 0 && noteIds.every((id) => directionOfNote.get(id) === "outbound") ? "outbound" : "inbound";
     const fallbackKind = noteIds.map((id) => relationOfNote.get(id)).find(Boolean);
     const kind: CardKind | null = CARD_KINDS.includes(card.kind as CardKind)
       ? (card.kind as CardKind)
       : fallbackKind ? KIND_FOR_RELATION[fallbackKind] : null;
-    if (!kind || (direction === "outbound" && kind === "extension")) continue;
+    if (!kind) { drop("no_kind"); continue; }
+    // Which way the card points. The agents said which way each note goes, but
+    // the card writer read the few strong matches in full, and its card can
+    // say so plainly: an earlier problem with the draft's own words as the
+    // answer points outbound; an answer quoted from a past note points
+    // inbound. That wins (Dec 15: trusting the agents dropped correct cards).
+    const agentDirection: Direction = noteIds.length > 0 && noteIds.every((id) => directionOfNote.get(id) === "outbound") ? "outbound" : "inbound";
+    const answerIsDraft = Boolean(problemQuote && !answerQuote && draftQuote(card.answer));
+    const cardDirection: Direction | null = kind === "solution" && answerIsDraft ? "outbound"
+      : (kind === "solution" || kind === "extension") && answerQuote ? "inbound"
+      : null;
+    const direction: Direction = cardDirection ?? agentDirection;
+    if (direction !== agentDirection) redirected++;
+    if (direction === "outbound" && kind === "extension") { drop("outbound_extension"); continue; }
 
     // An outbound solution has two sides: the earlier note's problem, and the
     // words of the draft that answer it. Both must really be there.
@@ -1818,7 +1872,7 @@ export function parseInsightResponse(
     const answer = outboundSolution
       ? draftQuote(card.answer)
       : kind === "solution" || kind === "extension" ? answerQuote : null;
-    if (outboundSolution && !problem) continue;
+    if (outboundSolution && !problem) { drop("outbound_solution_without_problem"); continue; }
     const idea = kind === "helps"
       ? cleanLine(card.idea, MAX_IDEA_CHARS).replace(/^might help(?: to)?[\s:.…-]*/i, "").replace(/^([A-Z])(?![A-Z])/, (letter) => letter.toLowerCase())
       : "";
@@ -1826,7 +1880,7 @@ export function parseInsightResponse(
     // The interface draws no quotation marks around it; drop any the model added.
     const solution = kind === "solution" ? cleanLine(card.solution, MAX_SOLUTION_CHARS).replace(/^["'‘’“”]+|["'‘’“”]+$/g, "").trim() : "";
     const action = answer?.text ?? (idea || pattern);
-    if (kind !== "contradiction" && !action) continue;
+    if (kind !== "contradiction" && !action) { drop(kind === "solution" ? "solution_answer_not_found" : "no_action"); continue; }
     // One entry per cited note, each with at least one of its own words that
     // are really there; an entry that misquotes is dropped, not the card.
     const evidence: InsightEvidence[] = [];
@@ -1844,10 +1898,10 @@ export function parseInsightResponse(
     const quoted = typeof card.anchor === "string" ? card.anchor : "";
     const found = findAnchor(draft, quoted.slice(0, MAX_ANCHOR_CHARS * 2));
     const span = found && found.end - found.start <= MAX_ANCHOR_CHARS ? found : null;
-    if (span && spans.some((taken) => span.start < taken.end && taken.start < span.end)) continue;
+    if (span && spans.some((taken) => span.start < taken.end && taken.start < span.end)) { drop("anchor_overlaps_another_card"); continue; }
     const sectionId = sectionFor(span, noteIds);
     // A part of the draft that is itself a solution is never handed one.
-    if (direction === "inbound" && (kind === "solution" || kind === "helps") && isSolutionSection(sections, sectionId)) continue;
+    if (direction === "inbound" && (kind === "solution" || kind === "helps") && isSolutionSection(sections, sectionId)) { drop("solution_given_to_a_solution"); continue; }
     if (span) spans.push(span);
     seenText.add(text.toLowerCase());
 
@@ -1869,7 +1923,7 @@ export function parseInsightResponse(
     });
   }
 
-  return { insights, goal_suggestions: goalSuggestions, intent: statedIntent, failed: false };
+  return { insights, goal_suggestions: goalSuggestions, intent: statedIntent, failed: false, checks: { dropped, redirected } };
 }
 
 /** The response fields for an insight outcome, including the single-insight field older clients read. */
