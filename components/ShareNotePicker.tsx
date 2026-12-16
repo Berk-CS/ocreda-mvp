@@ -12,7 +12,7 @@ import { Note } from '@/lib/types';
  * already selected, when sharing started from a note or a Domain.
  */
 
-const UNSORTED = 'No Domain';
+const UNSORTED = 'No Topic';
 
 function titleOf(text: string): string {
   return text.trim().split('\n')[0].trim() || 'Untitled note';
