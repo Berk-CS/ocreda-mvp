@@ -16,9 +16,16 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 export type PlanInterval = "month" | "year";
 
+/** A secret that isn't set in Supabase (Edge Functions → Secrets). Its name is not itself secret. */
+export class MissingSecretError extends Error {
+  constructor(readonly secret: string) {
+    super(`Billing isn't set up: the ${secret} secret is missing in Supabase.`);
+  }
+}
+
 export function stripeClient(): Stripe {
   const key = Deno.env.get("STRIPE_SECRET_KEY");
-  if (!key) throw new Error("BILLING_NOT_CONFIGURED");
+  if (!key) throw new MissingSecretError("STRIPE_SECRET_KEY");
   return new Stripe(key, { httpClient: Stripe.createFetchHttpClient() });
 }
 

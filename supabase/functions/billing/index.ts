@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { authenticateRequest, isAuthenticationError, type UntypedSupabaseClient } from "../_shared/auth.ts";
 import { corsHeaders } from "../_shared/gemini.ts";
-import { isTestMode, type PlanInterval, priceIds, serviceClient, stripeClient } from "../_shared/stripe.ts";
+import { isTestMode, MissingSecretError, type PlanInterval, priceIds, serviceClient, stripeClient } from "../_shared/stripe.ts";
 
 /**
  * Billing actions for the signed-in person. Secrets: see _shared/stripe.ts.
@@ -24,7 +24,7 @@ function json(body: unknown, status = 200): Response {
 
 function appUrl(): string {
   const url = Deno.env.get("APP_URL")?.replace(/\/+$/, "");
-  if (!url) throw new Error("BILLING_NOT_CONFIGURED");
+  if (!url) throw new MissingSecretError("APP_URL");
   return url;
 }
 
@@ -35,6 +35,14 @@ async function isTesting(userClient: UntypedSupabaseClient): Promise<boolean> {
   const { data, error } = await userClient.rpc("billing_access");
   const access = Array.isArray(data) ? data[0] : data;
   return !error && (access?.reason === "trial" || access?.reason === "ended");
+}
+
+/** Why checkout is closed before launch, said plainly to an admin trying it out. */
+async function notLaunchedReason(userClient: UntypedSupabaseClient): Promise<string> {
+  const { data: canTest } = await userClient.rpc("billing_can_test");
+  if (canTest !== true) return "Subscriptions aren't available yet.";
+  if (!isTestMode()) return "Testing needs Stripe's test keys: STRIPE_SECRET_KEY in Supabase should start with sk_test_.";
+  return "Pick “Trial ended” under Test the subscription on your profile first.";
 }
 
 Deno.serve(async (req: Request) => {
@@ -108,7 +116,9 @@ Deno.serve(async (req: Request) => {
     if (body.action === "checkout") {
       const interval = body.interval === "year" ? "year" : body.interval === "month" ? "month" : null;
       const price = interval ? prices[interval] : undefined;
-      if (!interval || !price) return json({ error: "Choose the monthly or the yearly plan." }, 400);
+      if (!interval) return json({ error: "Choose the monthly or the yearly plan." }, 400);
+      if (!price) throw new MissingSecretError(interval === "year" ? "STRIPE_PRICE_YEARLY" : "STRIPE_PRICE_MONTHLY");
+      appUrl(); // Checked now, so a missing APP_URL is named before anything is created in Stripe.
 
       // Already paying: send them to manage the plan they have instead of a second one.
       if (row && ["active", "trialing", "past_due"].includes(row.status) && row.stripe_customer_id) {
@@ -127,7 +137,7 @@ Deno.serve(async (req: Request) => {
       if (settingsError) throw new Error(`Could not read the billing settings: ${settingsError.message}`);
       const launched = settings?.launched_at && new Date(settings.launched_at).getTime() <= Date.now();
       if (!launched && !(isTestMode() && await isTesting(userClient))) {
-        return json({ error: "Subscriptions aren't available yet.", code: "billing_not_launched" }, 403);
+        return json({ error: await notLaunchedReason(userClient), code: "billing_not_launched" }, 403);
       }
 
       let customerId = row?.stripe_customer_id as string | undefined;
@@ -161,8 +171,16 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Unknown action" }, 400);
   } catch (error) {
     if (isAuthenticationError(error)) return json({ error: "Sign in again to continue." }, 401);
-    if (error instanceof Error && error.message === "BILLING_NOT_CONFIGURED") {
-      return json({ error: "Subscriptions aren't available yet.", code: "billing_not_configured" }, 503);
+    if (error instanceof MissingSecretError) {
+      console.error(JSON.stringify({ event: "billing_missing_secret", secret: error.secret }));
+      return json({ error: error.message, code: "billing_not_configured" }, 503);
+    }
+    // In test mode only admins get this far, so Stripe's own words help them
+    // (a wrong price id, a customer from another Stripe account).
+    const stripeMessage = (error as { type?: string; message?: string })?.type?.startsWith("Stripe") ? (error as Error).message : null;
+    if (stripeMessage && isTestMode()) {
+      console.error(JSON.stringify({ event: "billing_stripe_error", message: stripeMessage }));
+      return json({ error: `Stripe refused it: ${stripeMessage}`, code: "stripe_error" }, 502);
     }
     console.error(JSON.stringify({ event: "billing_failed", message: error instanceof Error ? error.message : String(error) }));
     return json({ error: "Something went wrong with billing. Please try again." }, 500);

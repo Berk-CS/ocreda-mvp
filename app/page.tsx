@@ -352,6 +352,11 @@ export default function OcredaHome() {
   const [projects, setProjects] = useState<CortexProject[]>([]);
   const [view, setView] = useState<'cortex' | 'muses'>('cortex');
   const [loading, setLoading] = useState(true);
+  // Set when the notes could not be loaded, so the page says so instead of
+  // looking like a new, empty account.
+  const [loadFailed, setLoadFailed] = useState(false);
+  // Failed loads in a row: the first is retried quietly.
+  const loadFailuresRef = useRef(0);
   const [displayName, setDisplayName] = useState('');
   const [newNote, setNewNote] = useState<NewNoteState | null>(null);
   // Read by the save that creates a new note, which outlives the render that started it.
@@ -478,15 +483,44 @@ export default function OcredaHome() {
       setNotes(loaded.map((note) => ({ ...note, category: state.assignments[note.id] ?? null })));
       setVaults(loadedVaults);
       setNotesScope(scope);
+      setLoadFailed(false);
+      loadFailuresRef.current = 0;
     }
     catch (err) {
       if (request === loadRequestRef.current) {
-        setError(safeErrorMessage(err, sampleMode ? 'Unable to load the sample notes.' : 'Unable to load your notes.'));
+        console.error('Could not load notes:', err);
+        loadFailuresRef.current += 1;
+        track('notes_load_failed', { attempt: loadFailuresRef.current, online: navigator.onLine, sample: sampleMode });
+        // A phone often wakes with its connection still coming back: try once
+        // more on its own before saying anything.
+        if (loadFailuresRef.current === 1) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1500));
+          if (request === loadRequestRef.current) { void load(); return; }
+        }
+        if (request === loadRequestRef.current) setLoadFailed(true);
       }
     }
     finally { if (request === loadRequestRef.current) setLoading(false); }
   }, [sampleMode, scope, userId]);
   useEffect(() => { void load(); }, [load]);
+
+  const retryLoad = useCallback(() => {
+    setLoadFailed(false);
+    setLoading(true);
+    void load();
+  }, [load]);
+
+  // Coming back online, or back to the app on a phone, tries again by itself.
+  useEffect(() => {
+    if (!loadFailed) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') retryLoad(); };
+    window.addEventListener('online', retryLoad);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', retryLoad);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [loadFailed, retryLoad]);
 
   // Switching between the sample notes and your own starts from the dashboard.
   const previousSampleModeRef = useRef(sampleMode);
@@ -497,6 +531,8 @@ export default function OcredaHome() {
     resetToDashboard();
     setNotes([]);
     setLoading(true);
+    setLoadFailed(false);
+    loadFailuresRef.current = 0;
     setError('');
     setNotice(leftSamples ? SAMPLE_EXIT_NOTICE : '');
   }, [resetToDashboard, sampleMode]);
@@ -684,7 +720,7 @@ export default function OcredaHome() {
   }, [activeMuse, importProgress, loading, museMeta, notes, notesScope, sampleMode, saving, scope, userId]);
 
   const unsortedNotes = useMemo(() => notes.filter((note) => !cleanCategory(note.category)), [notes]);
-  const isEmpty = !loading && notes.length === 0 && muses.length === 0 && vaults.length === 0;
+  const isEmpty = !loading && !loadFailed && notes.length === 0 && muses.length === 0 && vaults.length === 0;
   const sharedNotes = useMemo(() => vaults.flatMap((vault) => vault.notes), [vaults]);
   const hasSearchableShared = vaults.some((vault) => vault.useInRetrieval && vault.notes.length > 0);
   const toggleVaultRetrieval = async (vault: Vault) => {
@@ -1032,6 +1068,7 @@ export default function OcredaHome() {
       <section className="relative flex h-full w-full flex-col overflow-hidden bg-white">
         {activeProject && activePage ? <ProjectPageWorkspace key={activePage.id} project={activeProject} page={activePage} notes={notes} muses={muses} projects={projects} saving={saving} onBack={() => setActivePageId(null)} onChange={(page) => updateProjectPage(activeProject.id, page)} onAddNote={() => openNewNote()} onOpenNote={openExistingNote} onOpenPage={(project, page) => { setActiveProjectId(project.id); setActivePageId(page.id); }} onDelete={() => removeProjectPage(activeProject.id, activePage.id)} />
           : activeProject ? <ProjectPagesGrid project={activeProject} onBack={() => { setActiveProjectId(null); setActivePageId(null); }} onAddPage={() => createProjectPage(activeProject.id)} onOpenPage={(page) => setActivePageId(page.id)} onEdit={() => setProjectEditor({ project: activeProject, title: activeProject.title, description: activeProject.description })} onDelete={() => removeProject(activeProject.id)} />
+          : loadFailed && notes.length === 0 ? <LoadFailed sample={sampleMode} onRetry={retryLoad} email={user?.email ?? ''} onOpenImport={() => setImportOpen(true)} />
           : isEmpty ? <EmptyWorkspace displayName={displayName} userEmail={user?.email ?? ''} existingDomains={muses} onAddNote={() => openNewNote()} onImport={handleImport} onOpenImport={() => setImportOpen(true)} onTrySamples={user && !sampleMode ? () => setSampleMode(user.id, true) : undefined} importError={importError} progress={importProgress} />
           : activeVault ? <VaultDetail vault={activeVault} busy={saving} onClose={() => setActiveVaultId(null)} onOpenNote={(note) => { track('shared_note_opened', { from: 'vault' }); setActiveSharedNoteId(note.id); }} onToggleRetrieval={() => void toggleVaultRetrieval(activeVault)} onRemove={() => void deleteVault(activeVault)} />
           : activeMuse || showUnsorted ? <MuseDetail title={showUnsorted ? ORPHANS_MUSE : activeMuse ?? ''} notes={showUnsorted ? unsortedNotes : notesByMuse.get(activeMuse ?? '') ?? []} muses={muses} onMoveNotes={moveNotesToDomain} isUnsorted={showUnsorted} busy={saving} onClose={closeLibrary} onAddNote={() => openNewNote(showUnsorted ? ORPHANS_MUSE : activeMuse ?? ORPHANS_MUSE)} onOpenNote={openExistingNote} onEdit={() => { const meta = muses.find((item) => item.title === activeMuse); if (meta) setMuseEditor({ originalTitle: meta.title, title: meta.title, description: meta.description }); }} onDelete={() => { if (activeMuse) void removeMuse(activeMuse); }} onShare={sampleMode || showUnsorted ? undefined : () => void shareNotes(notesByMuse.get(activeMuse ?? '') ?? [])} onShareNotes={sampleMode ? undefined : shareNotes} />
@@ -1105,6 +1142,30 @@ function SampleBanner({ onExit }: { onExit: () => void }) {
     <div role="status" className="fixed inset-x-0 top-0 z-[120] flex h-[var(--sample-banner-height)] items-center justify-center gap-3 bg-[#1b3f88] px-4 text-xs text-white sm:text-sm">
       <span className="min-w-0 truncate">You&apos;re exploring sample notes.<span className="hidden sm:inline"> Your own notes are hidden.</span></span>
       <button type="button" onClick={onExit} className="shrink-0 rounded-md bg-white px-3 py-1 font-medium text-[#1b3f88] hover:bg-[#e8efff] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">Back to my notes</button>
+    </div>
+  );
+}
+
+/** Instead of the welcome screen, when the notes could not be loaded: they are still there. */
+function LoadFailed({ sample, onRetry, email, onOpenImport }: { sample: boolean; onRetry: () => void; email: string; onOpenImport: () => void }) {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-white px-5 sm:px-10">
+      <div className="flex h-[72px] shrink-0 items-start justify-end pt-5 sm:h-[82px] sm:pt-7"><BetaAndAvatar email={email} onOpenImport={onOpenImport} /></div>
+      <div role="alert" className="mx-auto flex w-full max-w-sm flex-1 flex-col items-center justify-center pb-24 text-center">
+        <h1 className="text-xl font-semibold text-[#141414]">{sample ? 'Couldn’t load the sample notes' : 'Couldn’t load your notes'}</h1>
+        <p className="mt-2 text-[15px] leading-relaxed text-[#6b6b70]">
+          {online ? 'Your notes are safe. This is usually a brief connection problem.' : 'You’re offline. Your notes are safe, and they’ll load when you’re back online.'}
+        </p>
+        <button type="button" onClick={onRetry} className="mt-6 min-h-[44px] rounded-[10px] bg-[#487BE9] px-6 text-[15px] font-medium text-white hover:bg-[#3d6ed7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#487BE9]">Try again</button>
+      </div>
     </div>
   );
 }

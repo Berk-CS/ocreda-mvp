@@ -27,7 +27,7 @@ Deno.serve(async (req: Request) => {
 
   const secret = Deno.env.get("STRIPE_WEBHOOK_SECRET");
   const signature = req.headers.get("Stripe-Signature");
-  if (!secret) return new Response("Webhook not configured", { status: 500 });
+  if (!secret) return new Response("The STRIPE_WEBHOOK_SECRET secret is missing in Supabase.", { status: 500 });
   if (!signature) return new Response("Missing signature", { status: 400 });
 
   const stripe = stripeClient();
@@ -36,7 +36,8 @@ Deno.serve(async (req: Request) => {
   try {
     event = await stripe.webhooks.constructEventAsync(payload, signature, secret, undefined, cryptoProvider);
   } catch {
-    return new Response("Invalid signature", { status: 400 });
+    // Usually STRIPE_WEBHOOK_SECRET is from another endpoint, or from live mode instead of test.
+    return new Response("Invalid signature: check that STRIPE_WEBHOOK_SECRET is this endpoint's signing secret.", { status: 400 });
   }
 
   const service = serviceClient();
