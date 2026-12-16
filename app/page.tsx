@@ -1937,9 +1937,11 @@ function FormattedNoteBody({ text, mark }: { text: string; mark?: NoteMark }) {
   </div>;
 }
 
-function NoteDomainPicker({ category, muses, saving, onChange, showPrefix = false }: {
+function NoteDomainPicker({ category, muses, saving, onChange, showPrefix = false, labelClassName = '' }: {
   category: string | null; muses: MuseMeta[]; saving: boolean;
   onChange: (category: string | null) => void; showPrefix?: boolean;
+  /** Caps the label itself, so a short name is never cut by a rounding pixel. */
+  labelClassName?: string;
 }) {
   const current = cleanCategory(category);
   const label = current || ORPHANS_MUSE;
@@ -1949,8 +1951,8 @@ function NoteDomainPicker({ category, muses, saving, onChange, showPrefix = fals
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" disabled={saving} aria-label={`Change note Domain, currently ${label}`} className={`inline-flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left hover:bg-[#edf3ff] hover:text-[#477bea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] disabled:opacity-50 ${showPrefix ? 'text-[#999]' : 'max-w-[24vw] text-[#777]'}`}>
-          <span className="truncate">{showPrefix ? `Note in ${label}` : label}</span>
+        <button type="button" disabled={saving} aria-label={`Change note Domain, currently ${label}`} className={`inline-flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-left hover:bg-[#edf3ff] hover:text-[#477bea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] disabled:opacity-50 ${showPrefix ? 'text-[#999]' : 'text-[#777]'}`}>
+          <span className={`truncate ${labelClassName}`}>{showPrefix ? `Note in ${label}` : label}</span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0" />
         </button>
       </DropdownMenuTrigger>
@@ -3156,7 +3158,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           <button type="button" onClick={onAddNote} aria-label="Add a note" title="Add a note" className={`${sheetMode ? 'hidden' : 'flex'} h-10 w-10 items-center justify-center rounded-md bg-[#477bea] text-white hover:bg-[#3d6ed7] sm:h-8 sm:w-8`}><Plus className="h-5 w-5" /></button>
           <button type="button" onClick={() => setSearchRequest({ query: '' })} aria-label="Search notes, pages, and Domains" title="Search notes, pages, and Domains" className={`${sheetMode ? 'hidden' : 'flex'} h-10 w-10 items-center justify-center rounded-md hover:bg-[#f4f4f4] sm:h-9 sm:w-9`}><Search className="h-5 w-5" /></button>
         </div>
-        <div className="absolute left-1/2 hidden -translate-x-1/2 text-sm xl:block"><NoteDomainPicker category={note.category} muses={muses} saving={saving} onChange={onChangeDomain} /></div>
+        {/* Shown on every screen, phones included, so a note's Domain can be picked while writing (Dec 16). */}<div className="absolute left-1/2 flex -translate-x-1/2 justify-center whitespace-nowrap text-sm"><NoteDomainPicker category={note.category} muses={muses} saving={saving} onChange={onChangeDomain} labelClassName="max-w-[40vw] xl:max-w-[24vw]" /></div>
         <div className="relative ml-auto flex items-center gap-1 text-[#777]">
           {usedInNotes.length > 0 && <div className="relative mr-2 hidden sm:block">
             <button type="button" onClick={() => setUsedInMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={usedInMenuOpen} className="rounded-md border border-[#dedede] bg-white px-3 py-1.5 text-xs text-[#666] shadow-sm hover:border-[#adc3ff] hover:text-[#477bea]">Used in other notes</button>
