@@ -889,8 +889,9 @@ export default function OcredaHome() {
     if (!museEditor) return;
     const title = cleanCategory(museEditor.title);
     const description = museEditor.description.trim();
-    if (!title) { setError('Add a title for this Topic.'); return; }
-    if (!description) { setError('Add a clear goal for this Topic.'); return; }
+    // Save stays clickable, so a missing field says what is missing instead of doing nothing (Dec 16).
+    if (!title) { setError('Add a name for this Topic.'); document.getElementById('muse-title')?.focus(); return; }
+    if (!description) { setError('Add a clear goal for this Topic, so Ocreda knows which notes can help.'); document.getElementById('muse-description')?.focus(); return; }
     if (muses.some((item) => item.title.toLowerCase() === title.toLowerCase() && item.title !== museEditor.originalTitle)) { setError('A Topic with this title already exists.'); return; }
     setSaving(true); setError('');
     try {
@@ -1080,7 +1081,7 @@ export default function OcredaHome() {
       </section>
       {workspaceNote && <NoteReadingWorkspace key={newNoteOnScreen ? newNoteOnScreen.key : workspaceNote.id} note={workspaceNote} isNew={Boolean(newNoteOnScreen)} startDictating={Boolean(newNoteOnScreen?.dictate)} previousNote={previousNote} allNotes={notes} sharedNotes={sharedNotes} hasSearchableShared={hasSearchableShared} muses={muses} projects={projects} saving={saving} userId={scope ?? 'local'} initialRetrievalMode={activeNoteRetrievalMode} autoSearch={newNoteOnScreen ? false : activeNoteAutoSearch} onClose={() => { setActiveNoteId(null); setPreviousNoteId(null); setNewNote(null); }} onReturnToPrevious={() => { if (previousNote) { setNewNote(null); setActiveNoteAutoSearch(false); setActiveNoteId(previousNote.id); setPreviousNoteId(null); } }} onAddNote={() => openNewNote(cleanCategory(workspaceNote.category) ?? ORPHANS_MUSE)} onOpenNote={(note, autoSearch) => openExistingNote(note, autoSearch, workspaceIsDraft ? null : workspaceNote.id)} onOpenPage={(project, page) => { setActiveNoteId(null); setPreviousNoteId(null); setNewNote(null); setActiveProjectId(project.id); setActivePageId(page.id); }} onUpdate={updateReadingNote} onChangeDomain={(category) => { if (workspaceIsDraft) setNewNote((current) => current ? { ...current, draft: { ...current.draft, category } } : current); else void changeReadingNoteDomain(workspaceNote.id, category); }} onCreateDomain={() => setMuseEditor({ originalTitle: null, title: '', description: '' })} onDelete={async (note) => { if (workspaceIsDraft) { setNewNote(null); return; } await removeReadingNote(note); if (newNote?.createdId === note.id) setNewNote(null); }} onShare={async (note) => { if (workspaceIsDraft) { setError('Write something before sharing.'); return; } await shareNote(note); }} onSetDomainGoal={setDomainGoal} onImport={() => { setActiveNoteId(null); setPreviousNoteId(null); setNewNote(null); setImportError(''); setImportOpen(true); }} />}
       {activeSharedNote && <SharedNoteView note={activeSharedNote} vault={vaults.find((vault) => vault.id === activeSharedNote.vault_id) ?? null} onClose={() => setActiveSharedNoteId(null)} />}
-      {museEditor && <MuseEditor state={museEditor} saving={saving} error={error} onChange={setMuseEditor} onClose={() => { setMuseEditor(null); setError(''); }} onSave={() => void saveMuse()} />}
+      {museEditor && <MuseEditor state={museEditor} saving={saving} error={error} onChange={(next) => { setMuseEditor(next); if (error) setError(''); }} onClose={() => { setMuseEditor(null); setError(''); }} onSave={() => void saveMuse()} />}
       {projectEditor && <ProjectEditor state={projectEditor} error={error} onChange={setProjectEditor} onClose={() => { setProjectEditor(null); setError(''); }} onSave={saveProject} />}
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent className="light w-[calc(100vw-48px)] max-w-[480px] overflow-visible border-[#e6e7eb] bg-white p-0 text-[#141414] shadow-xl [&>button]:!-right-4 [&>button]:!-top-4 [&>button]:flex [&>button]:h-9 [&>button]:w-9 [&>button]:items-center [&>button]:justify-center [&>button]:rounded-full [&>button]:border [&>button]:border-[#e6e7eb] [&>button]:bg-white [&>button]:opacity-100 [&>button]:shadow-md">
@@ -4593,7 +4594,7 @@ function MuseEditor({ state, saving, error, onChange, onClose, onSave }: {
           <label htmlFor="muse-description" className="mt-6 block text-sm font-medium text-[#333]">What is the clear goal of this Topic?</label>
           <textarea data-clarity-mask="True" id="muse-description" maxLength={600} required value={state.description} onChange={(event) => onChange({ ...state, description: event.target.value })} placeholder="e.g. Get the first 10 paying users and learn why they stay." aria-label="Topic goal" className="mt-2 h-[190px] w-full resize-none rounded-lg border border-[#d9dce3] bg-[#fafafb] p-4 text-base leading-relaxed text-[#555] outline-none placeholder:text-[#aaa] focus:border-[#477bea] focus:ring-2 focus:ring-[#477bea]/15" />
         </div>
-        <button type="button" onClick={onSave} disabled={saving || !state.title.trim() || !state.description.trim()} className="mx-auto mt-6 flex h-10 w-[190px] max-w-[80vw] items-center justify-center rounded-md bg-[#477bea] text-white hover:bg-[#3d6ed7] disabled:cursor-not-allowed disabled:opacity-45">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save Topic'}</button>
+        <button type="button" onClick={onSave} disabled={saving} className="mx-auto mt-6 flex h-10 w-[190px] max-w-[80vw] items-center justify-center rounded-md bg-[#477bea] text-white hover:bg-[#3d6ed7] disabled:cursor-not-allowed disabled:opacity-45">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save Topic'}</button>
         {error && <p role="alert" className="mt-3 text-center text-sm text-red-600">{error}</p>}
       </div>
     </div>
