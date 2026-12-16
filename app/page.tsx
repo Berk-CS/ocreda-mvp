@@ -6,7 +6,7 @@ import { inlineRuns, LINE_MARKER, plainNoteText, previewNoteText, stripInlineMar
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Bold, Check, CheckSquare, ChevronDown, ChevronUp, History, Pencil, ChevronLeft, ChevronRight, ExternalLink, Filter, FolderPlus, Grid2X2, Italic, Layers3, List, ListOrdered, Loader as Loader2, Mic, MoreHorizontal, PanelRightOpen, Pin, Plus, RefreshCw, Rows3, ScanSearch, Search, Share2, Trash2, Upload, X } from 'lucide-react';
+import { ArrowLeft, Bold, Check, CheckSquare, ChevronDown, ChevronUp, History, Pencil, ChevronLeft, ChevronRight, ExternalLink, Filter, FolderPlus, Grid2X2, Italic, Layers3, List, ListOrdered, Loader as Loader2, Mic, MoreHorizontal, PanelRightOpen, Pin, Plus, RefreshCw, Rows3, ScanSearch, Search, Share2, Trash2, Undo2, Upload, X } from 'lucide-react';
 import type { RelevanceProgress } from '@/lib/types';
 import NoteImporter, { ImportDomainDraft, ImportNoteDraft } from '@/components/NoteImporter';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -2664,6 +2664,16 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
       .sort((a, b) => (a.section?.index ?? 0) - (b.section?.index ?? 0) || (a.span?.start ?? 0) - (b.span?.start ?? 0));
   }, [cardLayout]);
   const activeCard = designCards.find((view) => view.id === activeCardId) ?? null;
+  /**
+   * The resolved card the three dots can undo (Dec 16: undo moved off the
+   * card): the one open in the panel, or, with the panel closed, the one
+   * shown inside the note.
+   */
+  const undoableCard = (() => {
+    if (!designView) return null;
+    if (summaryOpen) return activeCard && (isActedCard(activeCard.decision) || activeCard.decision?.choice === 'rejected') ? activeCard : null;
+    return designCards.find((view) => view.id === dropCardId && isActedCard(view.decision)) ?? null;
+  })();
   const relatedCount = relatedNotes.forWholeNote.length + noteSections.reduce((count, section) => count + relatedNotes.forSection(section.id).length, 0);
   // Reading what the search brought back counts as using it: once per note
   // per visit, when the panel opens with something in it.
@@ -2713,6 +2723,11 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
     const next = designPages[(Math.max(activePosition, 0) + delta + designPages.length) % designPages.length];
     closeDesignReading();
     setActiveCardId(next);
+  };
+  /** Undoes a resolved card from the three dots, the way its old Undo link did. */
+  const undoCard = (view: CardView) => {
+    if (!summaryOpen) { decide(view, designUndoChoice(view)); setDropCardId(null); return; }
+    chooseDesign(view, view.decision?.choice === 'rejected' ? null : designUndoChoice(view));
   };
   /** A choice closes the panel and opens its result under the passage, as in the design. */
   const chooseDesign = (view: CardView, choice: CardChoice | null, text?: string) => {
@@ -2910,7 +2925,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           </span>}
         </div>
       </div>
-      {dropView && <div className="ml-5"><DesignDrop view={dropView} notesById={noteById} outbound={isOutbound(dropView.item)} onUndo={() => { decide(dropView, designUndoChoice(dropView)); setDropCardId(null); }} onOpenSource={showCitedNote} /></div>}
+      {dropView && <div className="ml-5"><DesignDrop view={dropView} notesById={noteById} outbound={isOutbound(dropView.item)} onOpenSource={showCitedNote} /></div>}
       <div className="ml-5">{renderSolvedElsewhere(section)}{below}</div>
     </section>;
   };
@@ -3169,7 +3184,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           <button type="button" disabled={!newerNote} onClick={() => newerNote && void leaveWorkspace(newerNote, false)} aria-label="Newer note" title="Newer note" className="hidden h-9 w-9 items-center justify-center rounded-md hover:bg-[#f4f4f4] disabled:opacity-25 sm:flex"><ChevronLeft className="h-4 w-4" /></button>
           <button type="button" disabled={!olderNote} onClick={() => olderNote && void leaveWorkspace(olderNote, false)} aria-label="Older note" title="Older note" className="hidden h-9 w-9 items-center justify-center rounded-md hover:bg-[#f4f4f4] disabled:opacity-25 sm:flex"><ChevronRight className="h-4 w-4" /></button>
           <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-label="Note options" aria-expanded={menuOpen} className="flex h-10 w-10 items-center justify-center rounded-md hover:bg-[#f4f4f4] sm:h-9 sm:w-9"><MoreHorizontal className="h-5 w-5" /></button>
-          {menuOpen && <div className="absolute right-0 top-11 z-30 w-56 overflow-hidden rounded-lg border border-[#ddd] bg-white py-1 text-sm shadow-xl"><button type="button" onClick={switchSuggestionsView} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Layers3 className="h-4 w-4" /> {designView ? 'Classic suggestions view' : 'New suggestions view'}</button>{!note.is_sample && <button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onShare(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Share2 className="h-4 w-4" /> Share</button>}<button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onDelete(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /> Delete note</button></div>}
+          {menuOpen && <div className="absolute right-0 top-11 z-30 w-56 overflow-hidden rounded-lg border border-[#ddd] bg-white py-1 text-sm shadow-xl"><button type="button" onClick={switchSuggestionsView} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]">{/* Searching again and undoing moved here from the panel and the cards (Dec 16). */}<Layers3 className="h-4 w-4" /> {designView ? 'Classic suggestions view' : 'New suggestions view'}</button>{designView && <button type="button" disabled={retrievalLoading || isGuide || requiresDomain} onClick={() => { setMenuOpen(false); requestReretrieval(); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5] disabled:cursor-not-allowed disabled:text-[#aaa] disabled:hover:bg-transparent"><RefreshCw className={`h-4 w-4 ${retrievalLoading ? 'animate-spin' : ''}`} /> {retrievalLoading ? 'Searching…' : 'Search again'}</button>}{undoableCard && <button type="button" onClick={() => { setMenuOpen(false); undoCard(undoableCard); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Undo2 className="h-4 w-4" /> <span className="min-w-0 truncate">Undo “{undoableCard.decision?.choice === 'rejected' ? 'Dismissed' : designChoiceLabel(undoableCard.decision?.choice, designSourceOf(undoableCard.item, noteById))}”</span></button>}{!note.is_sample && <button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onShare(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-[#f5f5f5]"><Share2 className="h-4 w-4" /> Share</button>}<button type="button" disabled={saving} onClick={() => { setMenuOpen(false); void onDelete(note); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /> Delete note</button></div>}
         </div>
       </header>
 
@@ -3239,17 +3254,15 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
             total={designPages.length}
             notesById={noteById}
             outbound={isOutbound(activeCard.item)}
-            refreshing={retrievalLoading}
             onPrev={() => stepDesignCard(-1)}
             onNext={() => stepDesignCard(1)}
-            onRefresh={() => requestReretrieval()}
             onHide={closeDesignPanel}
             onChoose={(choice, text) => chooseDesign(activeCard, choice, text)}
             onFindOther={() => requestReretrieval('relevant')}
             onOpenSource={showCitedNote}
             sheet={sheetMode}
           /> : onRelatedPage ? <div className="flex min-h-0 flex-1 flex-col">
-            <DesignPanelBar position={activePosition} total={designPages.length} refreshing={retrievalLoading} onPrev={() => stepDesignCard(-1)} onNext={() => stepDesignCard(1)} onRefresh={() => requestReretrieval()} onHide={closeDesignPanel} sheet={sheetMode} />
+            <DesignPanelBar position={activePosition} total={designPages.length} onPrev={() => stepDesignCard(-1)} onNext={() => stepDesignCard(1)} onHide={closeDesignPanel} sheet={sheetMode} />
             <div className={`min-h-0 flex-1 overflow-y-auto ${sheetMode ? 'px-5 pb-6 pt-2' : 'px-6 pb-10 pt-4 sm:px-12'}`}>
               <div className="max-w-[644px] space-y-4">
                 {activeRelatedPage?.id === firstRelatedPageId && failedNotice}
@@ -3266,9 +3279,9 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
               </div>
             </div>
           </div> : <div className="flex min-h-0 flex-1 flex-col">
-            {sheetMode ? <DesignPanelBar position={0} total={0} refreshing={retrievalLoading || isGuide || requiresDomain} onPrev={() => undefined} onNext={() => undefined} onRefresh={() => requestReretrieval()} onHide={closeDesignPanel} sheet /> : <div className="flex shrink-0 items-center justify-end gap-0.5 px-6 pt-4 sm:px-8">
+            {sheetMode ? <DesignPanelBar position={0} total={0} onPrev={() => undefined} onNext={() => undefined} onHide={closeDesignPanel} sheet /> : <div className="flex shrink-0 items-center justify-end gap-0.5 px-6 pt-4 sm:px-8">
               {aiMode === 'basic' && <Link href="/profile" title="Searching with the cheaper Basic model. Change it in your profile." className="mr-auto rounded-md border border-[#f0d9a8] bg-[#fff8e8] px-2.5 py-1.5 text-xs text-[#8a6100] hover:border-[#e3b341]">Basic AI</Link>}
-              <button type="button" onClick={() => requestReretrieval()} disabled={retrievalLoading || isGuide || requiresDomain} aria-label="Refresh suggestions" title="Refresh suggestions" className="flex h-11 w-11 items-center justify-center rounded-xl text-[#55555B] hover:bg-white disabled:opacity-50"><RefreshCw className={`h-[18px] w-[18px] ${retrievalLoading ? 'animate-spin' : ''}`} /></button>
+              
               <button type="button" onClick={closeDesignPanel} aria-label="Hide suggestions panel" title="Hide suggestions panel" className="flex h-11 w-11 items-center justify-center rounded-xl text-[#55555B] hover:bg-white"><PanelRightOpen className="h-[18px] w-[18px]" /></button>
             </div>}
             <div className={`min-h-0 flex-1 overflow-y-auto ${sheetMode ? 'px-5 pb-6' : 'px-6 pb-10 sm:px-12'}`}>
@@ -4243,27 +4256,25 @@ function DesignEvidence({ view, cited, onOpenSource }: { view: CardView; cited: 
 }
 
 /** The panel's top row: arrows through the note's pages when there is more than one, refresh, and hide. */
-function DesignPanelBar({ position, total, refreshing, onPrev, onNext, onRefresh, onHide, sheet = false }: {
+function DesignPanelBar({ position, total, onPrev, onNext, onHide, sheet = false }: {
   position: number;
   total: number;
-  refreshing: boolean;
   onPrev: () => void;
   onNext: () => void;
-  onRefresh: () => void;
   onHide: () => void;
   /** On a phone's sheet the row sits under the handle, and closing it lowers the sheet. */
   sheet?: boolean;
 }) {
-  // On a phone the row holds the arrows between cards and searching again,
-  // which the note's header no longer has; the grey bar above collapses the
-  // sheet (decided Nov 25).
+  // On a phone the row holds the arrows between cards; the grey bar above
+  // collapses the sheet (decided Nov 25). Searching again is in the note's
+  // three dots (Dec 16).
   if (sheet) return <div data-clarity-unmask="True" className="flex shrink-0 items-center justify-end pb-1 pl-5 pr-3">
     {total > 1 && <div className="mr-auto flex items-center">
       <button type="button" onClick={onPrev} aria-label="Previous suggestion" className="flex h-10 w-9 items-center justify-center text-[#55555B]"><ChevronLeft className="h-4 w-4" /></button>
       <span className="text-[13px] text-[#55555B]">{position + 1} of {total}</span>
       <button type="button" onClick={onNext} aria-label="Next suggestion" className="flex h-10 w-9 items-center justify-center text-[#55555B]"><ChevronRight className="h-4 w-4" /></button>
     </div>}
-    <button type="button" onClick={onRefresh} disabled={refreshing} aria-label="Search again" title="Search again" className="flex h-10 w-10 items-center justify-center rounded-xl text-[#55555B] disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /></button>
+    
   </div>;
   return <div data-clarity-unmask="True" className="flex shrink-0 items-center justify-end gap-3 px-6 pt-4 sm:px-8">
     {total > 1 && <div className="mr-auto flex items-center gap-0.5">
@@ -4272,14 +4283,14 @@ function DesignPanelBar({ position, total, refreshing, onPrev, onNext, onRefresh
       <button type="button" onClick={onNext} aria-label="Next suggestion in this note" className="flex h-9 w-9 items-center justify-center rounded-[10px] text-[#55555B] hover:bg-white"><ChevronRight className="h-4 w-4" /></button>
     </div>}
     <div className="flex items-center gap-0.5">
-      <button type="button" onClick={onRefresh} disabled={refreshing} aria-label="Refresh suggestions" title="Refresh suggestions" className="flex h-11 w-11 items-center justify-center rounded-xl text-[#55555B] hover:bg-white disabled:opacity-50"><RefreshCw className={`h-[18px] w-[18px] ${refreshing ? 'animate-spin' : ''}`} /></button>
+      
       <button type="button" onClick={onHide} aria-label="Hide suggestions panel" title="Hide suggestions panel" className="flex h-11 w-11 items-center justify-center rounded-xl text-[#55555B] hover:bg-white"><PanelRightOpen className="h-[18px] w-[18px]" /></button>
     </div>
   </div>;
 }
 
 /** The panel's view of one card, from the design: its result, what it offers, its evidence, and its buttons. */
-function DesignSuggestionPanel({ view, position, total, notesById, outbound, refreshing, onPrev, onNext, onRefresh, onHide, onChoose, onFindOther, onOpenSource, sheet = false }: {
+function DesignSuggestionPanel({ view, position, total, notesById, outbound, onPrev, onNext, onHide, onChoose, onFindOther, onOpenSource, sheet = false }: {
   /** On a phone the panel is a sheet: smaller type, and the buttons fixed along its bottom. */
   sheet?: boolean;
   view: CardView;
@@ -4287,10 +4298,8 @@ function DesignSuggestionPanel({ view, position, total, notesById, outbound, ref
   total: number;
   notesById: Map<string, Note>;
   outbound: boolean;
-  refreshing: boolean;
   onPrev: () => void;
   onNext: () => void;
-  onRefresh: () => void;
   onHide: () => void;
   onChoose: (choice: CardChoice | null, text?: string) => void;
   onFindOther: () => void;
@@ -4318,7 +4327,7 @@ function DesignSuggestionPanel({ view, position, total, notesById, outbound, ref
   </> : null;
 
   return <div data-clarity-mask="True" className="flex min-h-0 flex-1 flex-col">
-    <DesignPanelBar position={position} total={total} refreshing={refreshing} onPrev={onPrev} onNext={onNext} onRefresh={onRefresh} onHide={onHide} sheet={sheet} />
+    <DesignPanelBar position={position} total={total} onPrev={onPrev} onNext={onNext} onHide={onHide} sheet={sheet} />
 
     <div className={`min-h-0 flex-1 overflow-y-auto ${sheet ? 'px-5 pb-6 pt-2' : 'px-6 pb-10 pt-4 sm:px-12'}`}>
       <div className={`flex max-w-[644px] flex-col ${sheet ? 'gap-5' : 'gap-8'}`}>
@@ -4329,13 +4338,11 @@ function DesignSuggestionPanel({ view, position, total, notesById, outbound, ref
             {/* Nothing marks this note: the answer went to the earlier one, so say where. */}
             {marksOtherNote(view, outbound) && <span className="text-[13px] leading-snug text-white/85">Shown on {source.sharedBy ? `${source.sharedBy}’s ` : ''}“{source.title}”{source.note && <> · <button type="button" onClick={() => onOpenSource(source.note!.id, view.item.problem?.text ?? '')} className="underline">open it</button></>}</span>}
           </span>
-          <button type="button" onClick={() => onChoose(designUndoChoice(view))} className="min-h-[40px] px-2.5 text-sm text-white underline">Undo</button>
         </div>}
         {rejected && <div role="status" className="-mb-3 flex flex-wrap items-center gap-3">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#8A8A90] text-white"><X className="h-4 w-4" strokeWidth={3} /></span>
           <span className="flex-1 text-[18px] font-semibold text-[#55555B]">Dismissed</span>
           <button type="button" onClick={onFindOther} className="flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#D6D6DB] bg-white px-3 text-[13px] font-medium text-[#2B2B2E] hover:border-[#b9b9c0]"><RefreshCw className="h-3.5 w-3.5" /> Find other notes</button>
-          <button type="button" onClick={() => onChoose(null)} className="min-h-[36px] px-2 text-[13px] text-[#6B6B70] underline">Undo</button>
         </div>}
 
         {view.kind === 'contradiction' && !rejected && <>
@@ -4382,11 +4389,10 @@ function DesignSuggestionPanel({ view, position, total, notesById, outbound, ref
 }
 
 /** What a chosen card shows under its passage when its pill is clicked: the result, and why. */
-function DesignDrop({ view, notesById, outbound, onUndo, onOpenSource }: {
+function DesignDrop({ view, notesById, outbound, onOpenSource }: {
   view: CardView;
   notesById: Map<string, Note>;
   outbound: boolean;
-  onUndo: () => void;
   onOpenSource: (noteId: string, focus?: string) => void;
 }) {
   const tone = DESIGN_TONES[view.kind];
@@ -4399,7 +4405,6 @@ function DesignDrop({ view, notesById, outbound, onUndo, onOpenSource }: {
     <section aria-label="Synthesis" className="flex flex-col gap-2.5 rounded-xl border bg-white px-[22px] py-5" style={{ borderColor: tone.soft }}>
       <div className="flex items-center justify-between gap-3">
         <span className="text-[13px] font-semibold" style={{ color: tone.ink }}>{synthesis?.label ?? 'Contradiction'}</span>
-        <button type="button" onClick={onUndo} className="min-h-[32px] px-1 text-[13px] text-[#6B6B70] underline">Undo</button>
       </div>
       {works && <p className="text-[20px] font-semibold leading-[1.4] text-[#1B1B1F]">{works}</p>}
       {view.kind === 'contradiction' && <p className="text-[15px] leading-normal text-[#3A3A40]">You chose: <b className="font-semibold" style={{ color: tone.ink }}>{designChoiceLabel(choice, source)}</b></p>}
