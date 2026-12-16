@@ -1682,7 +1682,7 @@ function MuseDetail({ title, notes, muses, isUnsorted, busy, onClose, onAddNote,
     const filtered = normalized ? notes.filter((note) => note.raw_text.toLowerCase().includes(normalized)) : notes;
     return [...filtered].sort((left, right) => right.created_at.localeCompare(left.created_at));
   }, [notes, query]);
-  const destinations = muses.filter((muse) => muse.title.toLowerCase() !== title.toLowerCase());
+  const destinations = muses.filter((muse) => muse.title.toLowerCase() !== title.toLowerCase() && muse.title.toLowerCase() !== ORPHANS_MUSE.toLowerCase());
   // Notes that left this Domain (moved, deleted) drop out of the selection.
   const picked = visibleNotes.filter((note) => selected.has(note.id));
   const allPicked = visibleNotes.length > 0 && picked.length === visibleNotes.length;
@@ -1945,8 +1945,8 @@ function NoteDomainPicker({ category, muses, saving, onChange, showPrefix = fals
 }) {
   const current = cleanCategory(category);
   const label = current || ORPHANS_MUSE;
-  const isOrphans = (title: string) => title.toLowerCase() === ORPHANS_MUSE.toLowerCase();
-  const hasOrphansDomain = muses.some((muse) => isOrphans(muse.title));
+  // Orphans is where unsorted notes wait, not a Domain to file a note in (Dec 16).
+  const domains = muses.filter((muse) => muse.title.toLowerCase() !== ORPHANS_MUSE.toLowerCase());
   const itemClassName = 'flex cursor-pointer items-center justify-between rounded-md px-3 py-2 !text-[#252525] data-[highlighted]:!bg-[#e8efff] data-[highlighted]:!text-[#1b3f88]';
   return (
     <DropdownMenu>
@@ -1957,12 +1957,9 @@ function NoteDomainPicker({ category, muses, saving, onChange, showPrefix = fals
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={showPrefix ? 'start' : 'center'} sideOffset={6} className="z-[60] max-h-72 w-56 overflow-y-auto rounded-lg border-[#e0e0e0] bg-white p-1.5 shadow-xl">
-        {!hasOrphansDomain && <DropdownMenuItem disabled={saving} onSelect={() => { if (current) onChange(ORPHANS_MUSE); }} className={itemClassName}>
-          {ORPHANS_MUSE} {!current && <Check className="h-4 w-4 text-[#477bea]" />}
-        </DropdownMenuItem>}
-        {!hasOrphansDomain && muses.length > 0 && <DropdownMenuSeparator className="my-1 bg-[#ececef]" />}
-        {muses.map((muse) => {
-          const selected = current ? current.toLowerCase() === muse.title.toLowerCase() : isOrphans(muse.title);
+        {domains.length === 0 && <p className="px-3 py-2 text-sm text-[#8d8d92]">No Domains yet</p>}
+        {domains.map((muse) => {
+          const selected = Boolean(current && current.toLowerCase() === muse.title.toLowerCase());
           return <DropdownMenuItem key={muse.title} disabled={saving} onSelect={() => { if (!selected) onChange(muse.title); }} className={itemClassName}>
             <span data-clarity-mask="True" className="min-w-0 truncate">{muse.title}</span>{selected && <Check className="h-4 w-4 shrink-0 text-[#477bea]" />}
           </DropdownMenuItem>;
