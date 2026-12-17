@@ -137,9 +137,10 @@ export async function startCheckout(interval: PlanInterval): Promise<void> {
 }
 
 /** Sends the browser to the Stripe billing portal: cancel, change card, invoices. */
-export async function openBillingPortal(): Promise<void> {
+/** Stripe's billing portal; `flow` opens it straight on changing or canceling the plan. */
+export async function openBillingPortal(flow?: 'update' | 'cancel'): Promise<void> {
   if (IS_LOCAL_MODE) { window.location.assign('/local-billing/portal'); return; }  // DEV-LOCAL-MODE
-  const payload = await callBilling({ action: 'portal' });
+  const payload = await callBilling(flow ? { action: 'portal', flow } : { action: 'portal' });
   if (typeof payload.url !== 'string') throw new Error('Something went wrong with billing. Please try again.');
   window.location.assign(payload.url);
 }

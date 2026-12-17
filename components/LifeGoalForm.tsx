@@ -3,10 +3,12 @@
 import { useId, useState } from 'react';
 import { LIFE_BACKGROUND_MAX_LENGTH, LIFE_GOAL_MAX_LENGTH, type LifeGoalAnswers } from '@/lib/life-goal-profile';
 
-export default function LifeGoalForm({ initial, onSave, onSkip }: {
+export default function LifeGoalForm({ initial, onSave, onSkip, onCancel }: {
   initial: LifeGoalAnswers;
   onSave: (answers: LifeGoalAnswers) => Promise<void>;
   onSkip?: () => Promise<void>;
+  /** Shows a Cancel button (the profile, where the form opens from Edit). */
+  onCancel?: () => void;
 }) {
   const id = useId();
   const [answers, setAnswers] = useState(initial);
@@ -46,6 +48,7 @@ export default function LifeGoalForm({ initial, onSave, onSkip }: {
       <div className="flex flex-wrap items-center justify-end gap-3">
         {status === 'error' && <p role="alert" className="mr-auto text-sm text-destructive">Couldn’t save your answers. Try again.</p>}
         {status === 'saved' && <p role="status" className="mr-auto text-sm text-muted-foreground">Saved</p>}
+        {onCancel && <button type="button" disabled={saving} onClick={onCancel} className="rounded-xl px-4 py-2.5 text-sm font-medium text-muted-foreground hover:text-foreground disabled:opacity-60">Cancel</button>}
         {onSkip && <button type="button" disabled={saving} onClick={() => void submit(onSkip)} className="rounded-xl px-4 py-2.5 text-sm font-medium text-muted-foreground hover:text-foreground disabled:opacity-60">Skip for now</button>}
         <button type="submit" disabled={saving || !changed} className="rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60">
           {saving ? 'Saving…' : onSkip ? 'Save and continue' : 'Save changes'}

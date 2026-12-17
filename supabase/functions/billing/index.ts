@@ -51,7 +51,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { user, userClient } = await authenticateRequest(req);
-    const body = await req.json().catch(() => ({})) as { action?: string; interval?: string; status?: string };
+    const body = await req.json().catch(() => ({})) as { action?: string; interval?: string; status?: string; flow?: string };
     const stripe = stripeClient();
     const prices = priceIds();
 
@@ -68,7 +68,7 @@ Deno.serve(async (req: Request) => {
 
     const service = serviceClient();
     const { data: row, error: rowError } = await service.from("billing_customers")
-      .select("stripe_customer_id, status").eq("user_id", user.id).maybeSingle();
+      .select("stripe_customer_id, stripe_subscription_id, status").eq("user_id", user.id).maybeSingle();
     // Without this, a failed read looks like "no subscription" and could sell a second one.
     if (rowError) throw new Error(`Could not read the billing row: ${rowError.message}`);
 
@@ -106,9 +106,28 @@ Deno.serve(async (req: Request) => {
 
     if (body.action === "portal") {
       if (!row?.stripe_customer_id) return json({ error: "You don't have a subscription yet." }, 400);
+      const returnUrl = `${appUrl()}/profile`;
+      // "Change plan" and "Cancel plan" open the portal straight on that step (Dec 17).
+      const subscription = row.stripe_subscription_id as string | null;
+      if (subscription && (body.flow === "update" || body.flow === "cancel")) {
+        try {
+          const session = await stripe.billingPortal.sessions.create({
+            customer: row.stripe_customer_id,
+            return_url: returnUrl,
+            flow_data: body.flow === "cancel"
+              ? { type: "subscription_cancel", subscription_cancel: { subscription }, after_completion: { type: "redirect", redirect: { return_url: returnUrl } } }
+              : { type: "subscription_update", subscription_update: { subscription } },
+          });
+          return json({ url: session.url });
+        } catch (err) {
+          // That step is off in the portal's settings, or the subscription is
+          // already canceled: the portal's home page still does the job.
+          console.error(JSON.stringify({ event: "portal_flow_failed", flow: body.flow, message: err instanceof Error ? err.message : String(err) }));
+        }
+      }
       const session = await stripe.billingPortal.sessions.create({
         customer: row.stripe_customer_id,
-        return_url: `${appUrl()}/profile`,
+        return_url: returnUrl,
       });
       return json({ url: session.url });
     }
