@@ -173,13 +173,24 @@ Deno.serve(async (req: Request) => {
         if (error) throw new Error(`Could not save the Stripe customer: ${error.message}`);
       }
 
+      // Subscribing during the free trial keeps the rest of it (Dec 17): Stripe
+      // starts the subscription as a trial and first charges the day the app's
+      // trial ends. Stripe's Checkout needs that day at least 48 hours away, so
+      // in the trial's last two days the first charge moves to 48 hours from now.
+      const { data: accessData } = await userClient.rpc("billing_access");
+      const access = Array.isArray(accessData) ? accessData[0] : accessData;
+      const trialEndsAt = access?.reason === "trial" && access.trial_ends_at ? new Date(access.trial_ends_at).getTime() : 0;
+      const trialEnd = trialEndsAt > Date.now()
+        ? Math.ceil(Math.max(trialEndsAt, Date.now() + 49 * 3_600_000) / 1000)
+        : undefined;
+
       const session = await stripe.checkout.sessions.create({
         mode: "subscription",
         customer: customerId,
         client_reference_id: user.id,
         line_items: [{ price, quantity: 1 }],
-        // No Stripe trial: the 30 free days happen in the app, before Checkout.
-        subscription_data: { metadata: { user_id: user.id } },
+        // After the trial: charged now. During it: charged when it ends.
+        subscription_data: { metadata: { user_id: user.id }, ...(trialEnd ? { trial_end: trialEnd } : {}) },
         allow_promotion_codes: true,
         success_url: `${appUrl()}/profile?billing=success`,
         cancel_url: `${appUrl()}/profile?billing=canceled`,
