@@ -13,6 +13,7 @@ export const LOCAL_BILLING_STATUSES = [
   { id: 'trial_last_days', label: 'Trial, 2 days left', hint: 'Everything works.' },
   { id: 'ended', label: 'Trial ended', hint: 'AI features stop and the plans show. Notes stay open.' },
   { id: 'subscribed', label: 'Subscribed', hint: 'Paying. Everything works.' },
+  { id: 'subscribed_in_trial', label: 'Subscribed during trial', hint: 'Chose a plan early. First payment when the trial ends.' },
   { id: 'past_due', label: 'Payment failed', hint: 'A renewal failed and Stripe is retrying. Everything still works.' },
   { id: 'canceling', label: 'Canceled, still active', hint: 'Canceled, but paid until the end of the period.' },
   { id: 'expired', label: 'Subscription expired', hint: 'The paid period is over. AI features stop and the plans show.' },
@@ -55,7 +56,9 @@ export function setLocalBillingStatus(status: LocalBillingStatus): void {
 }
 
 export function completeLocalCheckout(interval: PlanInterval): void {
-  save({ status: 'subscribed', interval, before: readLocalBilling().status, activeFrom: Date.now() + WEBHOOK_DELAY_MS });
+  const before = readLocalBilling().status;
+  const inTrial = before === 'trial' || before === 'trial_last_days';
+  save({ status: inTrial ? 'subscribed_in_trial' : 'subscribed', interval, before, activeFrom: Date.now() + WEBHOOK_DELAY_MS });
 }
 
 /** The same answer public.billing_access() gives for each status. */
@@ -72,6 +75,7 @@ export function localBillingAccess(): BillingAccess {
     case 'trial_last_days': return { ...base, trialEndsAt: at(2) };
     case 'ended': return { ...base, hasAccess: false, reason: 'ended', trialEndsAt: at(-3) };
     case 'subscribed': return { ...base, reason: 'subscribed', status: 'active', planInterval: interval, currentPeriodEnd: nextBill };
+    case 'subscribed_in_trial': return { ...base, reason: 'subscribed', status: 'trialing', planInterval: interval, currentPeriodEnd: at(21), trialEndsAt: at(21) };
     case 'canceling': return { ...base, reason: 'subscribed', status: 'active', planInterval: interval, currentPeriodEnd: nextBill, cancelAtPeriodEnd: true };
     case 'past_due': return { ...base, reason: 'past_due', status: 'past_due', planInterval: interval, currentPeriodEnd: nextBill };
     case 'expired': return { ...base, hasAccess: false, reason: 'ended', status: 'canceled', planInterval: interval, currentPeriodEnd: at(-1) };

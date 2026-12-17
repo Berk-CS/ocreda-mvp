@@ -56,7 +56,7 @@ export default function BillingSection({ access }: { access: BillingAccess | nul
   const [plansOpen, setPlansOpen] = useState(false);
   // From the pricing page's "Subscribe" (/profile#billing): open the plans at once.
   useEffect(() => {
-    if (access?.reason === 'ended' && window.location.hash === '#billing') setPlansOpen(true);
+    if ((access?.reason === 'ended' || access?.reason === 'trial') && window.location.hash === '#billing') setPlansOpen(true);
   }, [access?.reason]);
   useEffect(() => {
     if (!plansOpen) return;
@@ -126,9 +126,13 @@ export default function BillingSection({ access }: { access: BillingAccess | nul
                   : access.reason === 'ended' ? 'AI features are off. Your notes stay open.'
                     : access.reason === 'past_due' ? 'Your last payment didn’t go through. Stripe will try again.'
                       : access.cancelAtPeriodEnd ? `Canceled · access until ${day(access.currentPeriodEnd)}`
+                    : access.status === 'trialing' && access.currentPeriodEnd ? `Free until ${day(access.currentPeriodEnd)} · first payment that day`
                         : access.currentPeriodEnd ? `Next billing date · ${day(access.currentPeriodEnd)}` : 'Active'
             }</p>
           </div>
+          {access.reason === 'trial' && (
+            <button type="button" onClick={() => setPlansOpen(true)} className={plainButton}>Subscribe now</button>
+          )}
           {access.reason === 'ended' && (
             <button type="button" onClick={() => setPlansOpen(true)} className={primaryButton}>{lapsed ? 'Subscribe again' : 'See plans'}</button>
           )}
@@ -145,11 +149,11 @@ export default function BillingSection({ access }: { access: BillingAccess | nul
           ))}
         </div>
       )}
-      {plansOpen && access?.reason === 'ended' && (
+      {plansOpen && (access?.reason === 'ended' || access?.reason === 'trial') && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 backdrop-blur-[4px] sm:items-center sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) setPlansOpen(false); }}>
           <div role="dialog" aria-modal="true" aria-label="Choose a plan" className="relative max-h-[92dvh] w-full max-w-[480px] overflow-y-auto rounded-t-2xl border border-border bg-card p-6 shadow-2xl sm:rounded-2xl">
             <button type="button" onClick={() => setPlansOpen(false)} aria-label="Close" className="absolute right-3 top-3 rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground"><X className="h-4 w-4" /></button>
-            <Paywall compact lapsed={lapsed} />
+            <Paywall compact lapsed={lapsed} trialEndsAt={access.reason === 'trial' ? access.trialEndsAt : null} />
           </div>
         </div>
       )}

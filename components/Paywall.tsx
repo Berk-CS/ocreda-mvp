@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { format } from 'date-fns';
 import { Loader as Loader2 } from 'lucide-react';
 import { BillingPlan, formatPrice, getPlans, PlanInterval, startCheckout } from '@/lib/billing';
 import PlanComparison from '@/components/PlanComparison';
@@ -11,12 +12,15 @@ import { yearlySavings } from '@/lib/pricing';
  * of plan and one button to Stripe Checkout. Notes stay open; this only
  * replaces AI search and insight cards.
  */
-export default function Paywall({ compact = false, lapsed = false }: {
+export default function Paywall({ compact = false, lapsed = false, trialEndsAt = null }: {
   /** In the profile's Plan box. Otherwise it sits in the note's panel, which is light in every theme. */
   compact?: boolean;
   /** They had a subscription and it ended, rather than only the free trial. */
   lapsed?: boolean;
+  /** Subscribing during the free trial: nothing is charged until this day. */
+  trialEndsAt?: string | null;
 }) {
+  const firstCharge = trialEndsAt ? format(new Date(trialEndsAt), 'MMM d, yyyy') : null;
   const [plans, setPlans] = useState<BillingPlan[] | null>(null);
   const [interval, setPlanInterval] = useState<PlanInterval>('year');
   const [busy, setBusy] = useState(false);
@@ -54,7 +58,8 @@ export default function Paywall({ compact = false, lapsed = false }: {
 
   return (
     <section aria-label="Subscribe" className={`w-full text-left text-foreground ${compact ? '' : 'light max-w-[480px] pb-6 pt-2'}`}>
-      <h2 className="text-xl font-semibold tracking-tight">{lapsed ? 'Your subscription has ended' : 'Your free trial has ended'}</h2>
+      <h2 className="text-xl font-semibold tracking-tight">{firstCharge ? 'Choose a plan' : lapsed ? 'Your subscription has ended' : 'Your free trial has ended'}</h2>
+      {firstCharge && <p className="mt-1.5 text-sm text-muted-foreground">Your free trial keeps going. You won&apos;t be charged until {firstCharge}.</p>}
       <div className="mt-5"><PlanComparison /></div>
 
       {plans === null ? (
@@ -94,7 +99,7 @@ export default function Paywall({ compact = false, lapsed = false }: {
             {lapsed ? 'Subscribe again' : 'Subscribe'}
           </button>
           {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
-          <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{chosen?.interval === 'year' && savings && yearly ? `${formatPrice({ ...yearly, amount: savings.saved })} less than paying monthly. ` : ''}Renews every {chosen?.interval ?? interval}. Cancel any time.</p>
+          <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{chosen?.interval === 'year' && savings && yearly ? `${formatPrice({ ...yearly, amount: savings.saved })} less than paying monthly. ` : ''}{firstCharge ? `First payment ${firstCharge}, then renews every ${chosen?.interval ?? interval}.` : `Renews every ${chosen?.interval ?? interval}.`} Cancel any time.</p>
         </>
       )}
     </section>

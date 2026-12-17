@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Loader as Loader2 } from 'lucide-react';
 import { formatPrice, PlanInterval } from '@/lib/billing';
-import { completeLocalCheckout, LOCAL_PLANS } from '@/dev/local-billing';
+import { completeLocalCheckout, localBillingAccess, LOCAL_PLANS } from '@/dev/local-billing';
 
 // Picked from a list, never typed, so nobody puts a real card in a fake page.
 const TEST_CARDS = [
@@ -19,9 +19,13 @@ export default function LocalCheckoutPage() {
   const [card, setCard] = useState<string>('ok');
   const [busy, setBusy] = useState(false);
   const [declined, setDeclined] = useState(false);
+  // During the free trial Stripe charges nothing today, like the real checkout.
+  const [trialEnds, setTrialEnds] = useState<string | null>(null);
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('interval') === 'year') setPlanInterval('year');
+    const access = localBillingAccess();
+    if (access.reason === 'trial' && access.trialEndsAt) setTrialEnds(new Date(access.trialEndsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
   }, []);
 
   const plan = LOCAL_PLANS.find((item) => item.interval === interval)!;
@@ -43,7 +47,8 @@ export default function LocalCheckoutPage() {
         <p className="mt-1 text-3xl font-semibold">{formatPrice(plan)} <span className="text-base font-normal text-muted-foreground">per {interval}</span></p>
         <dl className="mt-8 space-y-3 text-sm">
           <div className="flex justify-between"><dt>Ocreda, billed {interval === 'year' ? 'yearly' : 'monthly'}</dt><dd>{formatPrice(plan)}</dd></div>
-          <div className="flex justify-between border-t border-border pt-3 font-medium"><dt>Total due today</dt><dd>{formatPrice(plan)}</dd></div>
+          {trialEnds && <div className="flex justify-between"><dt>Free until {trialEnds}</dt><dd>then {formatPrice(plan)}</dd></div>}
+          <div className="flex justify-between border-t border-border pt-3 font-medium"><dt>Total due today</dt><dd>{formatPrice(trialEnds ? { ...plan, amount: 0 } : plan)}</dd></div>
         </dl>
       </section>
       <section className="rounded-2xl border border-border bg-card p-6">
