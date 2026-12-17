@@ -9,7 +9,7 @@ const OPTIONS: Array<{ id: TestStatus; label: string }> = [
 ];
 
 const HINTS: Partial<Record<BillingAccess['reason'], string>> = {
-  admin: 'You have free admin access. Pick a status to see what everyone else will.',
+  not_launched: 'Before launch everyone has the AI features. Pick a status to see what people will see after it.',
   trial: 'AI features work, as in anyone’s first 30 days.',
   ended: 'AI features are off. Subscribe above with the test card 4242 4242 4242 4242, any future date and any CVC.',
   subscribed: 'Subscribed in Stripe’s test mode. Pick a status to cancel it and start over.',
@@ -58,7 +58,7 @@ export default function AdminBillingTest({ access }: { access: BillingAccess }) 
             {item.label}
           </button>
         ))}
-        {access.reason !== 'admin' && (
+        {access.reason !== 'not_launched' && (
           <button type="button" disabled={busy} onClick={() => void choose('admin')} className="px-2 py-1.5 text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-60">Stop testing</button>
         )}
       </div>

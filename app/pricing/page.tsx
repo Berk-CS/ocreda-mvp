@@ -3,7 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import PlanComparison from '@/components/PlanComparison';
 import SiteFooter from '@/components/SiteFooter';
-import { PUBLIC_PLANS, TRIAL_DAYS } from '@/lib/pricing';
+import { PUBLIC_PLANS, TRIAL_DAYS, yearlySavings } from '@/lib/pricing';
 import { PricingAction, PricingSignIn } from './PricingActions';
 
 export const metadata: Metadata = {
@@ -17,6 +17,7 @@ export default function PricingPage() {
   const monthly = PUBLIC_PLANS.find((plan) => plan.interval === 'month')!;
   const yearly = PUBLIC_PLANS.find((plan) => plan.interval === 'year')!;
   const price = 'mt-0.5 block text-[13px] font-normal text-muted-foreground';
+  const savings = yearlySavings(monthly, yearly);
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-background text-foreground">
@@ -33,7 +34,7 @@ export default function PricingPage() {
           <div className="mt-8">
             <PlanComparison
               freeNote={<span className={price}>$0</span>}
-              paidNote={<><span className={price}>{dollars(monthly.amount)} / month</span><span className={price}>{dollars(yearly.amount)} / year</span></>}
+              paidNote={<><span className={price}>{dollars(monthly.amount)} / month</span><span className={price}>{dollars(yearly.amount)} / year</span>{savings && <span className="mt-1 inline-block rounded-full bg-[#e7f6ec] px-2 py-0.5 text-[12px] font-semibold text-[#1f7a43]">{savings.label}</span>}</>}
             />
           </div>
           <PricingAction trialDays={TRIAL_DAYS} />

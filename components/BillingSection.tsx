@@ -5,7 +5,7 @@ import { format } from 'date-fns';
 import { Loader as Loader2 } from 'lucide-react';
 import AdminBillingTest from '@/components/AdminBillingTest';
 import Paywall from '@/components/Paywall';
-import { BillingAccess, notifyBillingChanged, openBillingPortal } from '@/lib/billing';
+import { BillingAccess, canTestBilling, notifyBillingChanged, openBillingPortal } from '@/lib/billing';
 import { IS_LOCAL_MODE } from '@/dev/local-mode';  // DEV-LOCAL-MODE
 import LocalBillingSwitch from '@/app/local-billing/LocalBillingSwitch';  // DEV-LOCAL-MODE
 
@@ -18,6 +18,16 @@ export default function BillingSection({ access }: { access: BillingAccess | nul
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [returned, setReturned] = useState<'confirming' | 'slow' | 'confirmed' | 'canceled' | null>(null);
+  // Before launch only admins see this box, to reach "Test the subscription".
+  const notLaunched = access?.reason === 'not_launched';
+  const [canTest, setCanTest] = useState(false);
+  // Asked once, so "Stop testing" doesn't make the box blink out while it loads.
+  useEffect(() => {
+    if (IS_LOCAL_MODE) return;
+    let active = true;
+    void canTestBilling().then((value) => { if (active) setCanTest(value); });
+    return () => { active = false; };
+  }, []);
 
   // Back from Stripe Checkout, which adds ?billing=… to the address.
   useEffect(() => {
@@ -53,8 +63,9 @@ export default function BillingSection({ access }: { access: BillingAccess | nul
     }
   };
 
-  // Before launch nobody pays, so there is nothing to show (except in the local preview).
-  if (!IS_LOCAL_MODE && (!access || access.reason === 'not_launched')) return null;  // DEV-LOCAL-MODE
+  // Before launch nobody pays, so there is nothing to show, except to admins
+  // (the test switch) and in the local preview.
+  if (!IS_LOCAL_MODE && (!access || (notLaunched && !canTest))) return null;  // DEV-LOCAL-MODE
 
   const day = (iso: string | null) => (iso ? format(new Date(iso), 'MMM d, yyyy') : '');
   const plan = access?.planInterval === 'year' ? 'Yearly plan' : access?.planInterval === 'month' ? 'Monthly plan' : 'Subscribed';
@@ -79,8 +90,8 @@ export default function BillingSection({ access }: { access: BillingAccess | nul
       {/* No plan choice while a payment is being confirmed, so nobody pays twice. */}
       {waiting ? null : !access ? (
         <div className="h-12 rounded-xl bg-muted animate-pulse" />
-      ) : access.reason === 'admin' ? (
-        <p className="text-sm text-foreground">Admin account <span className="text-muted-foreground">· free, no subscription needed</span></p>
+      ) : access.reason === 'not_launched' ? (
+        <p className="text-sm text-foreground">Subscriptions haven&apos;t launched <span className="text-muted-foreground">· AI features are free for everyone until then</span></p>
       ) : access.reason === 'trial' ? (
         <p className="text-sm text-foreground">Free trial <span className="text-muted-foreground">· ends {day(access.trialEndsAt)}</span></p>
       ) : access.reason === 'ended' ? (
