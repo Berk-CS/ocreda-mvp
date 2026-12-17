@@ -7,10 +7,12 @@ import { AuthProvider } from '@/lib/auth-context';
 import AppShell from '@/components/AppShell';
 import AppChrome from '@/components/AppChrome';
 import ClarityScript from '@/components/ClarityScript';
+import { CANONICAL_SITE_ORIGIN } from '@/lib/site-url';
 
 const inter = Inter({ subsets: ['latin'] });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(CANONICAL_SITE_ORIGIN),
   title: 'Ocreda: You don\'t look for notes, they come to you',
   description: 'You shouldn\'t have to struggle to remember your own knowledge',
 };

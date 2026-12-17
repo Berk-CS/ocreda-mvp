@@ -15,7 +15,9 @@
     "test:relevance": "npm run build:functions && node scripts/relevance.test.cjs",
     "embed:all": "npm run build:functions && node scripts/embed-all-notes.cjs",
     "build:note-markdown": "tsc lib/note-markdown.ts lib/note-editor-extensions.ts lib/sample-vault-data.ts --outDir .note-markdown-build --module commonjs --target es2020 --moduleResolution node --esModuleInterop --skipLibCheck",
-    "test:note-markdown": "npm run build:note-markdown && node scripts/note-markdown-roundtrip.test.cjs"
+    "test:note-markdown": "npm run build:note-markdown && node scripts/note-markdown-roundtrip.test.cjs",
+    "build:domain": "tsc lib/site-url.ts --outDir .domain-build --module commonjs --target es2020 --skipLibCheck",
+    "test:domain": "npm run build:domain && node scripts/domain-migration.test.cjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",

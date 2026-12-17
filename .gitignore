@@ -43,3 +43,4 @@ next-env.d.ts
 /decisions.txt
 /CLAUDE.local.md
 /.note-markdown-build/
+/.domain-build/
