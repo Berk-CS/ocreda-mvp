@@ -1,6 +1,7 @@
 import { supabase } from './supabase';
 import { Note } from './types';
 import { IS_LOCAL_MODE, localAcceptIntoVault, localReadVaults } from '@/dev/local-mode';  // DEV-LOCAL-MODE
+import { authCallbackSiteUrl, sharedNoteSiteUrl } from './site-url';
 
 /**
  * Note sharing. A person picks the notes they want to share and that makes a
@@ -53,8 +54,7 @@ export function readPendingShare(): string | null {
  * browser or device, where this browser's storage does not exist.
  */
 export function authCallbackUrl(): string {
-  const token = readPendingShare();
-  return `${window.location.origin}/auth/callback${token ? `?share=${token}` : ''}`;
+  return authCallbackSiteUrl(readPendingShare());
 }
 
 /** The shared link to go back to after signing in: from the address first, then from this browser. */
@@ -69,7 +69,7 @@ export function clearPendingShare(): void {
 }
 
 export function shareUrl(token: string): string {
-  return `${window.location.origin}/s/${token}`;
+  return sharedNoteSiteUrl(token);
 }
 
 function titleOf(text: string): string {
