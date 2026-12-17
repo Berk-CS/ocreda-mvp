@@ -5,8 +5,8 @@ import { corsHeaders } from "./gemini.ts";
  * The paywall on the server. Every Edge Function that spends AI credit calls
  * this before its first model call: when the person's free trial has ended and
  * they have no subscription, it returns a 402 for the app to show the
- * subscribe screen; otherwise null. Admins, subscribers and anyone before
- * billing launches always pass (see public.billing_access()).
+ * subscribe screen; otherwise null. Subscribers and anyone before billing
+ * launches always pass; admins are treated like anyone else (see public.billing_access()).
  *
  * Notes themselves are never behind this: only the AI features.
  */

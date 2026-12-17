@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Loader as Loader2 } from 'lucide-react';
 import { BillingPlan, formatPrice, getPlans, PlanInterval, startCheckout } from '@/lib/billing';
 import PlanComparison from '@/components/PlanComparison';
+import { yearlySavings } from '@/lib/pricing';
 
 /**
  * Shown where an AI feature would be once the free trial or subscription is over: one choice
@@ -36,6 +37,7 @@ export default function Paywall({ compact = false, lapsed = false }: {
   const monthly = plans?.find((plan) => plan.interval === 'month');
   const yearly = plans?.find((plan) => plan.interval === 'year');
   const chosen = interval === 'year' ? yearly : monthly;
+  const savings = yearlySavings(monthly, yearly);
 
   const subscribe = async () => {
     if (!chosen) return;
@@ -73,7 +75,10 @@ export default function Paywall({ compact = false, lapsed = false }: {
                   onChange={() => setPlanInterval(plan.interval)}
                   className="h-4 w-4 shrink-0 accent-[#487BE9] outline-none"
                 />
-                <span className="flex-1 text-[15px] font-medium">{plan.interval === 'year' ? 'Yearly' : 'Monthly'}</span>
+                <span className="flex flex-1 flex-col">
+                  <span className="flex flex-wrap items-center gap-2 text-[15px] font-medium">{plan.interval === 'year' ? 'Yearly' : 'Monthly'}{plan.interval === 'year' && savings && <span className="rounded-full bg-[#e7f6ec] px-2 py-0.5 text-[12px] font-semibold text-[#1f7a43]">{savings.label}</span>}</span>
+                  {plan.interval === 'year' && savings && <span className="text-[13px] text-muted-foreground">{formatPrice({ ...plan, amount: savings.perMonth })} a month, billed yearly</span>}
+                </span>
                 <span className="shrink-0 whitespace-nowrap text-[15px] tabular-nums"><span className="font-semibold">{formatPrice(plan)}</span><span className="text-muted-foreground"> / {plan.interval}</span></span>
               </label>
             ))}
@@ -89,7 +94,7 @@ export default function Paywall({ compact = false, lapsed = false }: {
             {lapsed ? 'Subscribe again' : 'Subscribe'}
           </button>
           {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
-          <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">Renews every {chosen?.interval ?? interval}. Cancel any time.</p>
+          <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{chosen?.interval === 'year' && savings && yearly ? `${formatPrice({ ...yearly, amount: savings.saved })} less than paying monthly. ` : ''}Renews every {chosen?.interval ?? interval}. Cancel any time.</p>
         </>
       )}
     </section>

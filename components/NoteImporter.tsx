@@ -94,18 +94,18 @@ export default function NoteImporter({
       .map((domain) => ({ ...domain, title: domain.title.trim(), description: domain.description.trim() }))
       .filter((domain) => domain.title || domain.description);
     if (requested.some((domain) => !domain.title)) {
-      setSelectionError('Add a name for every Domain, or remove the empty Domain.');
+      setSelectionError('Add a name for every Topic, or remove the empty Topic.');
       return;
     }
     if (requested.some((domain) => !domain.description)) {
-      setSelectionError('Add a description so Ocreda understands the purpose of that Domain.');
+      setSelectionError('Add a description so Ocreda understands the purpose of that Topic.');
       return;
     }
     const known = new Set(existingDomains.map((domain) => domain.title.trim().toLowerCase()).filter(Boolean));
     for (const domain of requested) {
       const key = domain.title.toLowerCase();
       if (known.has(key)) {
-        setSelectionError(`A Domain named “${domain.title}” already exists.`);
+        setSelectionError(`A Topic named “${domain.title}” already exists.`);
         return;
       }
       known.add(key);
@@ -256,7 +256,7 @@ export default function NoteImporter({
       <div className="w-full max-w-[424px] rounded-[20px] border border-[#e2e4e9] bg-white p-5 text-left sm:min-h-[338px] sm:p-6">
         <h2 className="text-center text-base font-semibold sm:text-[17px]">Organize your import</h2>
         <p className="mx-auto mt-2 max-w-[340px] text-center text-sm leading-relaxed text-muted-foreground">
-          Create Domains now if you want them ready. Imported notes stay in Orphans until you choose where each one belongs.
+          Create Topics now if you want them ready. Imported notes stay in Orphans until you choose where each one belongs.
         </p>
 
         {existingDomains.length > 0 && (
@@ -273,8 +273,8 @@ export default function NoteImporter({
                 maxLength={80}
                 value={domain.title}
                 onChange={(event) => setDomainDrafts((current) => current.map((item) => item.key === domain.key ? { ...item, title: event.target.value } : item))}
-                placeholder="Domain name"
-                aria-label={`Domain ${index + 1} name`}
+                placeholder="Topic name"
+                aria-label={`Topic ${index + 1} name`}
                 className="w-[calc(100%-32px)] bg-transparent text-sm font-semibold outline-none placeholder:font-normal placeholder:text-[#aaa]"
               />
               <textarea data-clarity-mask="True"
@@ -282,7 +282,7 @@ export default function NoteImporter({
                 value={domain.description}
                 onChange={(event) => setDomainDrafts((current) => current.map((item) => item.key === domain.key ? { ...item, description: event.target.value } : item))}
                 placeholder="Describe what notes belong here"
-                aria-label={`Domain ${index + 1} description`}
+                aria-label={`Topic ${index + 1} description`}
                 rows={2}
                 className="mt-2 w-full resize-none bg-transparent text-xs leading-relaxed text-[#555] outline-none placeholder:text-[#aaa]"
               />
@@ -290,7 +290,7 @@ export default function NoteImporter({
                 <button
                   type="button"
                   onClick={() => setDomainDrafts((current) => current.filter((item) => item.key !== domain.key))}
-                  aria-label={`Remove Domain ${index + 1}`}
+                  aria-label={`Remove Topic ${index + 1}`}
                   className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-md text-[#aaa] hover:bg-red-50 hover:text-red-600"
                 >
                   <Trash2 className="h-4 w-4" />
@@ -301,13 +301,13 @@ export default function NoteImporter({
         </div>
 
         <button type="button" onClick={addDomainDraft} className="mt-3 flex items-center gap-1.5 text-xs font-medium text-primary hover:underline">
-          <Plus className="h-4 w-4" /> Add another Domain
+          <Plus className="h-4 w-4" /> Add another Topic
         </button>
 
         {selectionError && <p role="alert" className="mt-3 rounded-lg border border-destructive/20 bg-destructive/[0.05] px-3 py-2 text-xs text-destructive">{selectionError}</p>}
 
         <button type="button" onClick={continueToFiles} className="mx-auto mt-5 flex h-9 min-w-[180px] items-center justify-center rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/90">
-          {existingDomains.length > 0 || domainDrafts.some((domain) => domain.title.trim() || domain.description.trim()) ? 'Continue to notes' : 'Continue without Domain'}
+          {existingDomains.length > 0 || domainDrafts.some((domain) => domain.title.trim() || domain.description.trim()) ? 'Continue to notes' : 'Continue without Topic'}
         </button>
         <p className="mt-2 text-center text-[11px] text-muted-foreground">Every imported note goes to Orphans for review.</p>
       </div>
@@ -383,7 +383,7 @@ export default function NoteImporter({
           disabled={reading || importing}
           className="flex h-8 items-center justify-center rounded-md border border-border px-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
         >
-          Back to Domains
+          Back to Topics
         </button>
         <button
           type="button"

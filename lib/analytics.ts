@@ -42,7 +42,9 @@ export type AnalyticsEvent =
   | 'shared_notes_added'
   | 'vault_opened'
   | 'vault_search_toggled'
-  | 'shared_note_opened';
+  | 'shared_note_opened'
+  // Opening the app couldn't load the notes (props: attempt, online, sample).
+  | 'notes_load_failed';
 
 type Props = Record<string, string | number | boolean | null>;
 type Row = { session_id: string; name: AnalyticsEvent; props: Props; sample: boolean; occurred_at: string };

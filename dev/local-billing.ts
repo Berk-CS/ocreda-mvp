@@ -16,7 +16,6 @@ export const LOCAL_BILLING_STATUSES = [
   { id: 'past_due', label: 'Payment failed', hint: 'A renewal failed and Stripe is retrying. Everything still works.' },
   { id: 'canceling', label: 'Canceled, still active', hint: 'Canceled, but paid until the end of the period.' },
   { id: 'expired', label: 'Subscription expired', hint: 'The paid period is over. AI features stop and the plans show.' },
-  { id: 'admin', label: 'Admin', hint: 'Never pays.' },
 ] as const;
 export type LocalBillingStatus = typeof LOCAL_BILLING_STATUSES[number]['id'];
 
@@ -76,6 +75,5 @@ export function localBillingAccess(): BillingAccess {
     case 'canceling': return { ...base, reason: 'subscribed', status: 'active', planInterval: interval, currentPeriodEnd: nextBill, cancelAtPeriodEnd: true };
     case 'past_due': return { ...base, reason: 'past_due', status: 'past_due', planInterval: interval, currentPeriodEnd: nextBill };
     case 'expired': return { ...base, hasAccess: false, reason: 'ended', status: 'canceled', planInterval: interval, currentPeriodEnd: at(-1) };
-    case 'admin': return { ...base, reason: 'admin', trialEndsAt: null };
   }
 }

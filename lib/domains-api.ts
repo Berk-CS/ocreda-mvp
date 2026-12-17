@@ -19,7 +19,7 @@ export type StoredDomain = { title: string; description: string; createdAt: stri
 
 export type DomainState = {
   domains: StoredDomain[];
-  /** Pinned Domain names, oldest pin first, at most three. */
+  /** Pinned Domain names, oldest pin first, at most MAX_PINNED. */
   pinned: string[];
   /** Domain name by note id. */
   assignments: Record<string, string>;
@@ -27,7 +27,8 @@ export type DomainState = {
 
 const PAGE_SIZE = 1000;
 const ASSIGN_BATCH_SIZE = 1000;
-const MAX_PINNED = 3;
+/** Four, shown two by two on the home page (Dec 16; was three). */
+export const MAX_PINNED = 4;
 
 const domainsKey = (scope: string) => `ocreda-muses:${scope}`;
 const legacyDomainsKey = (scope: string) => `ocreda-cortexes:${scope}`;

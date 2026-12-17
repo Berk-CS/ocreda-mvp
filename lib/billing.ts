@@ -17,7 +17,8 @@ import { LOCAL_PLANS, localBillingAccess } from '@/dev/local-billing';  // DEV-L
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
-export type BillingReason = 'admin' | 'not_launched' | 'subscribed' | 'past_due' | 'trial' | 'ended';
+/** Admins get no reason of their own: they pay like everyone else (Dec 17). */
+export type BillingReason = 'not_launched' | 'subscribed' | 'past_due' | 'trial' | 'ended';
 export type PlanInterval = 'month' | 'year';
 
 export interface BillingAccess {
@@ -136,16 +137,17 @@ export async function startCheckout(interval: PlanInterval): Promise<void> {
 }
 
 /** Sends the browser to the Stripe billing portal: cancel, change card, invoices. */
-export async function openBillingPortal(): Promise<void> {
+/** Stripe's billing portal; `flow` opens it straight on changing or canceling the plan. */
+export async function openBillingPortal(flow?: 'update' | 'cancel'): Promise<void> {
   if (IS_LOCAL_MODE) { window.location.assign('/local-billing/portal'); return; }  // DEV-LOCAL-MODE
-  const payload = await callBilling({ action: 'portal' });
+  const payload = await callBilling(flow ? { action: 'portal', flow } : { action: 'portal' });
   if (typeof payload.url !== 'string') throw new Error('Something went wrong with billing. Please try again.');
   window.location.assign(payload.url);
 }
 
 // ---------------------------------------------------------------- admin testing
 
-/** 'admin' stops testing. */
+/** 'admin' stops testing (the database's word for it; admins get no free access). */
 export type TestStatus = 'trial' | 'ended' | 'admin';
 
 /** Whether this account may try the subscription before launch (admins only). */
