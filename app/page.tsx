@@ -31,6 +31,7 @@ import { FeedbackButton } from '@/components/FeedbackButton';
 import { recordNoteWhyEngagement } from '@/lib/note-why-engagement';
 import { SubscriptionRequiredError, useBillingAccess } from '@/lib/billing';
 import Paywall from '@/components/Paywall';
+import { SearchConstellation, SearchRing } from '@/components/SearchProgress';
 
 type MuseMeta = { title: string; description: string; createdAt: string };
 type ProjectPage = { id: string; title: string; content: string; sourceNoteIds: string[]; createdAt: string; updatedAt: string };
@@ -2087,6 +2088,8 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
   const [retrievalProgress, setRetrievalProgress] = useState<RelevanceProgress | null>(null);
   // Counts searches that finished while the note was open (not saved ones shown on opening).
   const [searchesFinished, setSearchesFinished] = useState(0);
+  // Counts searches that really ran; opening a note with a saved one is not counted.
+  const [searchesStarted, setSearchesStarted] = useState(0);
   const [retrievalError, setRetrievalError] = useState('');
   // Today's AI budget is used up: Try again would only be refused again.
   const [retrievalLimited, setRetrievalLimited] = useState(false);
@@ -2249,6 +2252,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
       const requestHasOtherNotes = inputs.hasSearchableShared || inputs.allNotes.some((item) => item.id !== requestNote.id);
       if (requestTooShort || !requestHasOtherNotes) { setRetrievalLoading(false); return; }
       setRetrievalLoading(true);
+      setSearchesStarted((count) => count + 1);
       const onProgress = (progress: RelevanceProgress) => {
         agentsFinished = progress.agents_total > 0 && progress.agents_done >= progress.agents_total;
         if (active) setRetrievalProgress(progress);
@@ -2821,20 +2825,60 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retrieval]);
 
-  // On a computer, a search that just finished with something to show opens
-  // the side panel, so it is not missed (decided Nov 25). Phones keep the
-  // sheet down; their footer says what was found.
+  // A search opens the panel as it starts, so its progress is seen and the
+  // results land in the same place: beside the note on a computer, as the sheet
+  // on a phone (decided Dec 21; on Nov 25 it opened only once finished, and
+  // never on a phone). It waits while the note is being written in.
+  const lastSearchSeen = useRef(0);
+  /** What became of the panel the current search opened: still up, or closed by the person. */
+  const openedBySearch = useRef<'open' | 'closed' | null>(null);
+  const closeEmptyTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!searchesFinished || sheetMode || summaryOpen || !window.matchMedia('(min-width: 1280px)').matches) return;
-    if (designView ? designCards.length > 0 || relatedCount > 0 : Boolean(retrieval?.results.length)) {
-      if (designView) openDesignPanel(); else setSummaryOpen(true);
+    if (searchesStarted === lastSearchSeen.current || editing) return;
+    lastSearchSeen.current = searchesStarted;
+    openedBySearch.current = null;
+    window.clearTimeout(closeEmptyTimer.current);
+    if (!retrievalLoading || summaryOpen) return;
+    if (!sheetMode && !window.matchMedia('(min-width: 1280px)').matches) return;
+    openedBySearch.current = 'open';
+    // No card yet: one kept from an earlier search would hide the progress.
+    openDesignCard(null);
+    // Only a new search, or the end of writing during one, should open the panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchesStarted, editing]);
+  useEffect(() => {
+    if (summaryOpen) return;
+    window.clearTimeout(closeEmptyTimer.current);
+    if (openedBySearch.current === 'open') openedBySearch.current = 'closed';
+  }, [summaryOpen]);
+  useEffect(() => () => window.clearTimeout(closeEmptyTimer.current), []);
+
+  // When the search finishes, the panel it opened shows the first card or page,
+  // or closes again after a moment if there is nothing to show. Closed during
+  // the search, it stays closed.
+  useEffect(() => {
+    if (!searchesFinished) return;
+    const opened = openedBySearch.current;
+    openedBySearch.current = null;
+    const found = designView ? designCards.length > 0 || relatedCount > 0 : Boolean(retrieval?.results.length);
+    if (opened === 'closed') return;
+    if (opened === 'open') {
+      if (found) { if (designView && !panelNoteId) openDesignPanel(); return; }
+      if (insightFailed || goalPrompt || retrieval?.summary) return;
+      closeEmptyTimer.current = window.setTimeout(() => {
+        // Someone about to press "Search again" keeps it.
+        if (!document.getElementById('note-suggestions-panel')?.matches(':hover')) closeDesignPanel();
+      }, 2500);
+      return;
     }
-    // Only a newly finished search should open the panel.
+    // A search that ran while the note was being written in did not open it.
+    if (!found || sheetMode || summaryOpen || !window.matchMedia('(min-width: 1280px)').matches) return;
+    if (designView) openDesignPanel(); else setSummaryOpen(true);
+    // Only a newly finished search should move the panel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchesFinished]);
 
-  /** What a running search says, with how far the readers have got. */
-  const searchingLabel = `Searching your notes${retrievalProgress?.agents_total ? ` · ${retrievalProgress.agents_done}/${retrievalProgress.agents_total}` : '…'}`;
+  const searchingLabel = 'Searching your notes';
 
   /** Shown when the search found notes but stopped before writing suggestions from them. */
   const failedNotice = insightFailed ? <div role="alert" className="rounded-xl border border-[#f0d9a8] bg-[#fff8e8] p-5">
@@ -3252,7 +3296,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           <div className="absolute right-3 top-3 z-10 flex gap-2 sm:right-4">
             {/* While a search runs and the panel is closed, say so loudly: a coloured, moving button (decided Nov 25). */}
             {retrievalLoading && !summaryOpen && !sheetMode ? <button type="button" onClick={() => (designView ? openDesignPanel() : setSummaryOpen(true))} aria-controls="note-suggestions-panel" className="ocreda-searching flex h-10 items-center gap-2 rounded-full bg-[#477bea] pl-3.5 pr-4 text-[13px] font-medium text-white shadow-[0_6px_18px_rgba(71,123,234,0.4)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] focus-visible:ring-offset-2">
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /><span role="status">{searchingLabel}</span>
+              <SearchRing progress={retrievalProgress} /><span role="status">{searchingLabel}</span>
             </button>
             : designView ? !summaryOpen && !sheetMode && <button type="button" onClick={openDesignPanel} aria-label="Show suggestions panel" title="Show suggestions panel" aria-controls="note-suggestions-panel" className="flex h-10 items-center gap-1.5 rounded-[10px] px-2.5 text-[#55555B] hover:bg-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]">
               {retrievalLoading ? <Loader2 className="h-5 w-5 animate-spin text-[#477bea]" /> : <PanelRightOpen className="h-5 w-5 rotate-180" aria-hidden="true" />}
@@ -3281,7 +3325,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
           {/* While a search runs the bar turns blue with a moving sheen, so it is noticed (decided Nov 25). */}
           {sheetMode && !summaryOpen && !editing && <button type="button" {...tapOrSwipe(openDesignPanel)} aria-label="Open what your notes say" aria-controls="note-suggestions-panel" className={`absolute inset-x-0 bottom-0 z-20 flex h-16 select-none flex-col items-center justify-start gap-2 rounded-t-[20px] pt-2.5 transition-colors duration-300 ${retrievalLoading ? 'ocreda-searching bg-[#477bea] shadow-[0_-6px_22px_rgba(71,123,234,0.45)]' : 'bg-[#F7F7F8] shadow-[0_-6px_20px_rgba(10,10,20,0.12)]'}`}>
             <span className={`h-[5px] w-10 rounded-full ${retrievalLoading ? 'bg-white/60' : 'bg-[#C9C9CF]'}`} aria-hidden="true" />
-            <span role="status" className={`flex items-center gap-1.5 text-[13px] ${retrievalLoading ? 'font-medium text-white' : 'text-[#55555B]'}`}>{retrievalLoading ? <><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> {searchingLabel}</> : footerSummary}</span>
+            <span role="status" className={`flex items-center gap-1.5 text-[13px] ${retrievalLoading ? 'font-medium text-white' : 'text-[#55555B]'}`}>{retrievalLoading ? <><SearchRing progress={retrievalProgress} /> {searchingLabel}</> : footerSummary}</span>
           </button>}
         </section>
 
@@ -3351,7 +3395,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
             <div className={`min-h-0 flex-1 overflow-y-auto ${sheetMode ? 'px-5 pb-6' : 'px-6 pb-10 sm:px-12'}`}>
               <div className="max-w-[644px] space-y-4">
                 {aiLocked && !retrieval && !retrievalLoading ? <Paywall lapsed={lapsed} />
-                  : retrievalLoading ? <div className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-[#6B6B70]" role="status"><Loader2 className="h-5 w-5 animate-spin text-[#477bea]" /> Finding related notes{retrievalProgress?.agents_total ? ` · ${retrievalProgress.agents_done}/${retrievalProgress.agents_total}` : '…'}</div>
+                  : retrievalLoading ? <SearchConstellation progress={retrievalProgress} compact={sheetMode} />
                   : retrievalError ? <div className="flex min-h-[360px] flex-col items-center justify-center gap-3.5 text-center" role="alert"><span className="text-[15px] text-[#6B6B70]">{retrievalError}</span>{!retrievalLimited && <button type="button" onClick={() => requestReretrieval('relevant')} className="flex min-h-[40px] items-center gap-2 rounded-[10px] border border-[#D6D6DB] bg-white px-3.5 text-sm font-medium text-[#2B2B2E]"><RefreshCw className="h-4 w-4" /> Try again</button>}</div>
                   : isGuide && !retrieval ? <p className="py-16 text-center text-[15px] leading-relaxed text-[#6B6B70]">This note is a guide, so it isn&apos;t searched. Write a note about something you&apos;re stuck on, and the sample notes that help will show up here.</p>
                   : !retrieval && (noteTooShortForRetrieval || !hasOtherNotes) ? <p className="py-16 text-center text-[15px] leading-relaxed text-[#6B6B70]">{noteTooShortForRetrieval ? `Write at least ${MIN_RELEVANCE_DRAFT_CHARS} characters, then find notes.` : 'Once you have another note, Ocreda can look for connections.'}</p>
@@ -3387,7 +3431,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
             {aiLocked && !retrieval && !retrievalLoading ? <Paywall lapsed={lapsed} />
-              : retrievalLoading ? <div className="flex min-h-[360px] items-center justify-center gap-3 text-sm text-[#777]" role="status"><Loader2 className="h-5 w-5 animate-spin text-[#477bea]" /> Finding related notes{retrievalProgress?.agents_total ? ` · ${retrievalProgress.agents_done}/${retrievalProgress.agents_total}` : '…'}</div>
+              : retrievalLoading ? <SearchConstellation progress={retrievalProgress} />
               : retrievalError ? <div className="flex min-h-[360px] items-center justify-center text-center" role="alert"><div><h2 className="text-lg font-semibold">{retrievalLimited ? "Today's limit reached" : 'Could not retrieve notes'}</h2><p className="mt-3 max-w-sm text-sm leading-relaxed text-[#777]">{retrievalError}</p>{!retrievalLimited && <button type="button" onClick={() => requestReretrieval('relevant')} className="mt-5 rounded-md bg-[#477bea] px-4 py-2 text-sm text-white hover:bg-[#3d6ed7]">Try again</button>}</div></div>
               : <div className="mx-auto max-w-2xl">
                 <section aria-labelledby="suggestions-heading">
@@ -4629,51 +4673,6 @@ function AnnotationFlip({ summary, relevance, flipped, onFlip }: {
           </div>
         ))}
       </div>
-    </div>
-  );
-}
-
-/**
- * What the relevance panel shows while the readers run. The bar and counts come
- * from real progress events, one per reader as it finishes. The title ticker
- * underneath is a glimpse of the notes being searched, not a claim about which
- * one is being read at this instant — the readers work through them in parallel.
- */
-function SearchProgress({ notes, progress }: { notes: Note[]; progress: RelevanceProgress | null }) {
-  const titles = useMemo(() => notes.map((note) => splitNote(note).title.trim()).filter(Boolean), [notes]);
-  const [tick, setTick] = useState(() => Math.floor(Math.random() * 1000));
-
-  useEffect(() => {
-    if (titles.length < 2) return;
-    const timer = window.setInterval(() => setTick((value) => value + 1), 1100);
-    return () => window.clearInterval(timer);
-  }, [titles.length]);
-
-  const done = progress?.agents_done ?? 0;
-  const total = progress?.agents_total ?? 0;
-  const matches = progress?.matches ?? 0;
-  // A sliver of bar before the first reader finishes, so it reads as started.
-  const percent = total ? Math.max(4, Math.round((done / total) * 100)) : 2;
-  const title = titles.length ? titles[tick % titles.length] : '';
-
-  return (
-    <div data-clarity-mask="True" className="mb-3">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="flex items-center gap-2 text-[#555]">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#477bea]" />
-          {total ? `${done} of ${total} readers done` : 'Searching notes…'}
-        </span>
-        <span className={matches ? 'font-medium text-[#477bea]' : 'text-[#aaa]'}>
-          {matches ? `${matches} ${matches === 1 ? 'match' : 'matches'} so far` : 'No matches yet'}
-        </span>
-      </div>
-      <div className="mt-2 h-1 overflow-hidden rounded-full bg-[#eceef3]" role="progressbar" aria-label="Search progress" aria-valuemin={0} aria-valuemax={total || 1} aria-valuenow={done}>
-        <div className="h-full rounded-full bg-[#477bea] transition-[width] duration-500 ease-out motion-reduce:transition-none" style={{ width: `${percent}%` }} />
-      </div>
-      <p className="mt-2 truncate text-[11px] text-[#999]" aria-hidden="true">
-        Reading {notes.length} {notes.length === 1 ? 'note' : 'notes'}
-        {title && <> · <span className="text-[#666]">“{title}”</span></>}
-      </p>
     </div>
   );
 }
