@@ -2620,7 +2620,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
   // Related notes closed with the X on this note (Dec 21). They stay hidden here
   // after a new search too; Undo shows for a few seconds after each.
   const [hiddenRelated, setHiddenRelated] = useState<string[]>(() => readHiddenRelated(userId, note.id));
-  const [justHidden, setJustHidden] = useState<{ noteId: string; pageId: string | null } | null>(null);
+  const [justHidden, setJustHidden] = useState<{ noteId: string; pageId: string | null; match: RelatedMatchProps } | null>(null);
   const hiddenChanges = useRef(0);
   useEffect(() => {
     let active = true;
@@ -2768,19 +2768,20 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
     setActiveCardId(next);
   };
   /** The X on a related note. Closing a page's last one moves to the page beside it. */
-  const hideRelatedNote = (relatedId: string) => {
-    track('related_note_hidden', { shared: Boolean(noteById.get(relatedId)?.vault_id) });
+  const hideRelatedNote = (relatedId: string, match: RelatedMatchProps) => {
+    track('related_note_hidden', match);
     const page = activeRelatedPage;
     const left = !page ? 0 : (page.sectionId ? relatedNotes.forSection(page.sectionId) : relatedNotes.forWholeNote).length;
     if (page && left === 1) {
       const at = designPages.indexOf(page.id);
       setActiveCardId(designPages[at + 1] ?? designPages[at - 1] ?? null);
     }
-    setJustHidden({ noteId: relatedId, pageId: page?.id ?? null });
+    setJustHidden({ noteId: relatedId, pageId: page?.id ?? null, match });
     changeHiddenRelated(relatedId, true);
   };
   const undoHideRelated = () => {
     if (!justHidden) return;
+    track('related_note_unhidden', justHidden.match);
     changeHiddenRelated(justHidden.noteId, false);
     if (justHidden.pageId) setActiveCardId(justHidden.pageId);
     setJustHidden(null);
@@ -3336,7 +3337,7 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
                   const part = activeRelatedPage.sectionId && noteSections.length > 1 ? noteSections.find((section) => section.id === activeRelatedPage.sectionId) : undefined;
                   const lead = designCards.length ? 'Other related notes' : 'Related notes';
                   const heading = part ? `${lead} to “${partOpening(part.text)}”` : noteSections.length > 1 ? `${lead} to the whole note` : lead;
-                  return results.length ? <RelatedNotesList key={activeRelatedPage.id} heading={heading} marked={Boolean(part)} results={results} notesById={noteById} onOpen={showCitedNote} onHide={hideRelatedNote} /> : null;
+                  return results.length ? <RelatedNotesList key={activeRelatedPage.id} heading={heading} marked={Boolean(part)} results={results} notesById={noteById} noteId={note.id} onOpen={showCitedNote} onHide={hideRelatedNote} /> : null;
                 })()}
                 {goalPrompt}
               </div>
@@ -3405,8 +3406,8 @@ function NoteReadingWorkspace({ note, isNew = false, startDictating = false, pre
                     {retrieval?.insight_failed && !insights.length && surfacedNotes.length > 0 && <div className="rounded-xl border border-[#f0d9a8] bg-[#fff8e8] p-5"><h3 className="text-sm font-medium text-[#6f5100]">Suggestions did not finish</h3><p className="mt-2 text-xs leading-relaxed text-[#806b35]">The related notes are still available below.</p></div>}
                     {retrieval && !retrieval.insight_failed && !insights.length && !retrieval.summary && <div className="rounded-xl border border-[#e2e2e2] bg-white p-5 text-sm leading-relaxed text-[#777]">{relatedHere.length || relatedNotes.forWholeNote.length ? 'No suggestions to act on yet, but these notes relate to it.' : 'No suggestion changes your next step yet.'}</div>}
                     {!retrieval && (noteTooShortForRetrieval || !hasOtherNotes) && <div className="rounded-xl border border-[#e2e2e2] bg-white p-5 text-sm leading-relaxed text-[#777]">{noteTooShortForRetrieval ? `Write at least ${MIN_RELEVANCE_DRAFT_CHARS} characters, then choose Find related notes.` : 'Once you have another note, Ocreda can look for connections.'}</div>}
-                    {relatedHere.length > 0 && <RelatedNotesList key={`part-${selectedSectionId}`} heading={noteSections.length > 1 ? 'Other related notes to this part' : 'Other related notes'} results={relatedHere} notesById={noteById} onOpen={showCitedNote} onHide={hideRelatedNote} />}
-                    {relatedNotes.forWholeNote.length > 0 && <RelatedNotesList heading={noteSections.length > 1 ? 'Other related notes to the whole note' : 'Other related notes'} results={relatedNotes.forWholeNote} notesById={noteById} onOpen={showCitedNote} onHide={hideRelatedNote} />}
+                    {relatedHere.length > 0 && <RelatedNotesList key={`part-${selectedSectionId}`} heading={noteSections.length > 1 ? 'Other related notes to this part' : 'Other related notes'} results={relatedHere} notesById={noteById} noteId={note.id} onOpen={showCitedNote} onHide={hideRelatedNote} />}
+                    {relatedNotes.forWholeNote.length > 0 && <RelatedNotesList heading={noteSections.length > 1 ? 'Other related notes to the whole note' : 'Other related notes'} results={relatedNotes.forWholeNote} notesById={noteById} noteId={note.id} onOpen={showCitedNote} onHide={hideRelatedNote} />}
                     {goalPrompt}
                   </div>
                 </section>
@@ -4012,11 +4013,34 @@ function CardAction({ insight, kind, decision, sourceTitle, sourceDate, sharedBy
 }
 
 /**
+ * What is recorded when a person opens a related note, closes it with the X or
+ * brings it back, so their own results can later be ranked by what they find
+ * useful. Ids, kinds and numbers only, never note text.
+ */
+type RelatedMatchProps = Record<string, string | number | boolean | null>;
+function relatedMatchProps(noteId: string, result: RelevanceResult, position: number, listed: number, relatedNote: Note): RelatedMatchProps {
+  return {
+    note_id: noteId,
+    related_note_id: result.note_id,
+    level: result.level ?? null,
+    score: result.relevance_score ?? null,
+    relation: result.relation_type ?? null,
+    direction: result.direction ?? null,
+    place: result.section_id && result.section_id !== 'whole' ? 'section' : 'whole',
+    position,
+    listed,
+    shared: Boolean(relatedNote.vault_id),
+  };
+}
+
+/**
  * Notes the search matched without a card: each with its name, date, the
  * one-line summary of what it says, and why it was picked. Opening one shows
  * it beside the note at the passage the match rested on.
  */
-function RelatedNotesList({ heading, marked = false, results, notesById, onOpen, onHide }: {
+function RelatedNotesList({ noteId, heading, marked = false, results, notesById, onOpen, onHide }: {
+  /** The note these relate to. */
+  noteId: string;
   heading: string;
   /** The heading names a part marked in the note, so it carries the same grey line. */
   marked?: boolean;
@@ -4024,7 +4048,7 @@ function RelatedNotesList({ heading, marked = false, results, notesById, onOpen,
   notesById: Map<string, Note>;
   onOpen: (noteId: string, focus?: string) => void;
   /** The X: hides this note here, for good. */
-  onHide: (noteId: string) => void;
+  onHide: (noteId: string, match: RelatedMatchProps) => void;
 }) {
   // Every match that cleared its bar arrives; the strongest few show first.
   const [shown, setShown] = useState(RELATED_NOTES_PAGE_SIZE);
@@ -4034,22 +4058,23 @@ function RelatedNotesList({ heading, marked = false, results, notesById, onOpen,
   return <section aria-label={heading} className="flex flex-col gap-3 pt-2">
     <h3 data-clarity-mask="True" className={`text-[13px] ${marked ? 'rounded-[6px] py-2 pl-3.5 pr-3 font-medium text-[#55555B]' : 'font-normal text-[#6B6B70]'}`} style={marked ? { background: '#E9E9ED', boxShadow: `inset 3px 0 0 ${RELATED_MARK_LINE}` } : undefined}>{heading}</h3>
     <ul className="flex flex-col gap-7">
-      {results.slice(0, shown).map((result) => {
+      {results.slice(0, shown).map((result, index) => {
         const relatedNote = notesById.get(result.note_id);
         if (!relatedNote) return null;
+        const match = relatedMatchProps(noteId, result, index + 1, results.length, relatedNote);
         const quote = plainNoteText(result.matched_text?.trim() ?? '');
         const summary = result.gist.trim() || notePreview(relatedNote);
         const reason = result.explanation.trim();
-        const openAtQuote = () => { track('related_note_opened', { shared: Boolean(relatedNote?.vault_id) }); onOpen(result.note_id, quote); };
+        const openAtQuote = () => { track('related_note_opened', match); onOpen(result.note_id, quote); };
         return <li key={result.note_id} className="relative flex flex-col gap-2 pr-9">
-          <button type="button" onClick={() => onHide(result.note_id)} aria-label={`Hide “${noteLabel(relatedNote)}” from this note’s related notes`} title="Not useful here" className="absolute -right-2.5 -top-1.5 flex h-10 w-10 items-center justify-center rounded-lg text-[#8A8A90] hover:bg-black/[0.05] hover:text-[#1B1B1F] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={() => onHide(result.note_id, match)} aria-label={`Hide “${noteLabel(relatedNote)}” from this note’s related notes`} title="Not useful here" className="absolute -right-2.5 -top-1.5 flex h-10 w-10 items-center justify-center rounded-lg text-[#8A8A90] hover:bg-black/[0.05] hover:text-[#1B1B1F] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]"><X className="h-4 w-4" /></button>
           <p data-clarity-mask="True" className="text-[16px] leading-[1.75] text-[#6E6E74]">
             {quote
               ? <span role="button" tabIndex={0} onClick={openAtQuote} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openAtQuote(); } }} title="Open the note at these words" className={`cursor-pointer rounded-sm font-semibold text-[#1B1B1F] underline decoration-2 underline-offset-4 [box-decoration-break:clone] hover:bg-black/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea] ${SUGGESTION_STYLES.solution.quote}`}>“{quote}”</span>
               : <span className="text-[#2B2B2E]">{summary}</span>}
             {reason && <> {reason}</>}
           </p>
-          <button type="button" onClick={() => { track('related_note_opened', { shared: Boolean(relatedNote?.vault_id) }); onOpen(result.note_id, quote); }} className="self-start text-left text-[13px] text-[#55555B] hover:text-[#1B1B1F] hover:underline">
+          <button type="button" onClick={() => { track('related_note_opened', match); onOpen(result.note_id, quote); }} className="self-start text-left text-[13px] text-[#55555B] hover:text-[#1B1B1F] hover:underline">
             {relatedNote.shared_by ? `${relatedNote.shared_by}’s ` : ''}{noteLabel(relatedNote)} · {formatDate(relatedNote.created_at)} ↗
           </button>
         </li>;
