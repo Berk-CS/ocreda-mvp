@@ -24,7 +24,7 @@ export default function ShareNotePicker({ userId, initialSelected, onClose, onCr
   initialSelected?: readonly string[];
   onClose: () => void;
   /** Makes a link to these notes. The picker stays open if it fails. */
-  onCreateLink: (notes: Note[]) => Promise<void>;
+  onCreateLink: (notes: Note[], topicOf: Record<string, string>) => Promise<void>;
   /** Why the last attempt failed, shown here since the page is behind this. */
   error?: string;
 }) {
@@ -86,7 +86,7 @@ export default function ShareNotePicker({ userId, initialSelected, onClose, onCr
 
   const makeLink = async () => {
     setCreating(true);
-    try { await onCreateLink((notes ?? []).filter((note) => selected.has(note.id))); }
+    try { await onCreateLink((notes ?? []).filter((note) => selected.has(note.id)), domainOf); }
     finally { setCreating(false); }
   };
 
@@ -140,10 +140,10 @@ export default function ShareNotePicker({ userId, initialSelected, onClose, onCr
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-[#ececef] px-5 py-4">
-          <p className={`text-sm ${error ? 'text-red-600' : 'text-[#777]'}`} role={error ? 'alert' : undefined} aria-live="polite">{error || `${selected.size} selected`}</p>
-          <div className="flex gap-2">
+          <p className={`text-sm ${error ? 'text-red-600' : 'text-[#777]'}`} role={error ? 'alert' : undefined} aria-live="polite">{error || `${selected.size} selected`}{!error && <span className="mt-0.5 block text-xs text-[#9a9aa3]">People see the names of the Topics, and sign in to read the notes.</span>}</p>
+          <div className="flex shrink-0 gap-2">
             <button type="button" onClick={onClose} className="rounded-md border border-[#dedede] px-4 py-2 text-sm hover:bg-[#f5f5f5]">Cancel</button>
-            <button type="button" disabled={!selected.size || creating} onClick={() => void makeLink()} className="inline-flex items-center gap-2 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="button" disabled={!selected.size || creating} onClick={() => void makeLink()} className="inline-flex shrink-0 items-center whitespace-nowrap gap-2 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] disabled:cursor-not-allowed disabled:opacity-50">
               {creating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Link2 className="h-4 w-4" aria-hidden />}Make sharing link
             </button>
           </div>

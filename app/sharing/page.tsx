@@ -99,14 +99,14 @@ export default function SharingPage() {
     else setError('Could not copy the link. Select its address below and copy it by hand.');
   };
 
-  const makeLink = (picked: Note[]) => run(async () => {
-    const token = await createShareLink(picked);
+  const makeLink = (picked: Note[], topicOf: Record<string, string>) => run(async () => {
+    const token = await createShareLink(picked, topicOf);
     track('share_link_created', { notes: picked.length });
     await load();
     setPickerOpen(false);
     setPreselected([]);
     const copied = await copyLink(token);
-    setNotice(`${picked.length} ${picked.length === 1 ? 'note' : 'notes'} shared. ${copied ? 'The link is copied, ready to send.' : 'Copy its address from the list below.'} Anyone with it can read them until you turn it off.`);
+    setNotice(`${picked.length} ${picked.length === 1 ? 'note' : 'notes'} shared. ${copied ? 'The link is copied, ready to send.' : 'Copy its address from the list below.'} Anyone with it sees the Topics they are in, and can sign in to read them, until you turn it off.`);
   }, 'Unable to make a link.');
 
   const revoke = (link: ShareLink) => {
@@ -185,7 +185,7 @@ export default function SharingPage() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 id="links-heading" className="text-lg font-semibold text-[#222]">Your links</h2>
-              <p className="mt-1 max-w-xl text-sm leading-relaxed text-[#777]">Each link shares the notes you picked, as they were when you made it. Your other notes stay private.</p>
+              <p className="mt-1 max-w-xl text-sm leading-relaxed text-[#777]">Each link shares the notes you picked, as they were when you made it. People see your Topics first, and sign in to read the notes. Your other notes stay private.</p>
             </div>
             <button type="button" disabled={busy} onClick={() => { setPreselected([]); setPickerOpen(true); }} className="inline-flex items-center gap-2 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] disabled:opacity-50"><Plus className="h-4 w-4" aria-hidden />Select notes</button>
           </div>
@@ -238,7 +238,7 @@ export default function SharingPage() {
           userId={user.id}
           initialSelected={preselected}
           onClose={() => { setPickerOpen(false); setPreselected([]); }}
-          onCreateLink={async (picked) => { await makeLink(picked).catch(() => { /* Shown in the picker, which stays open with the selection. */ }); }}
+          onCreateLink={async (picked, topicOf) => { await makeLink(picked, topicOf).catch(() => { /* Shown in the picker, which stays open with the selection. */ }); }}
           error={error}
         />
       )}

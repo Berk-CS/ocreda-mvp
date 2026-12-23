@@ -12,7 +12,15 @@ import { IS_LOCAL_MODE, localAcceptIntoVault, localReadVaults } from '@/dev/loca
 export type ShareLink = { id: string; token: string; createdAt: string; revokedAt: string | null; noteCount: number };
 /** One note a link holds, as the person who made it sees it. */
 export type ShareLinkNote = { position: number; rawText: string; notedAt: string };
-export type SharedNote = { position: number; title: string; /** Null when the visitor must sign in to read it. */ text: string | null; notedAt: string };
+export type SharedNote = {
+  position: number;
+  /** The sharer's Topic when the link was made. Null: in none, or the link is older than this. */
+  topic: string | null;
+  /** Empty, and `text` null, until the visitor signs in. */
+  title: string; text: string | null; notedAt: string;
+};
+/** The notes of a link in one of the sharer's Topics; `name` null for those in none. */
+export type SharedTopic = { name: string | null; notes: SharedNote[] };
 export type SharedLinkView = {
   sharerName: string;
   sharerAvatarUrl: string | null;
@@ -29,10 +37,35 @@ export type SharedLinkView = {
 
 export type AcceptStatus = 'added' | 'updated' | 'already' | 'older';
 
-/** How many notes a visitor without an account can read in full. */
-export const FREE_SHARED_NOTES = 3;
+/** A link's notes by Topic: the fullest first, notes in no Topic last. */
+export function topicsOf(notes: SharedNote[]): SharedTopic[] {
+  const topics = new Map<string, SharedTopic>();
+  notes.forEach((note) => {
+    const key = note.topic?.toLowerCase() ?? '';
+    const topic = topics.get(key) ?? { name: note.topic, notes: [] };
+    topic.notes.push(note);
+    topics.set(key, topic);
+  });
+  return [...topics.values()].sort((left, right) =>
+    Number(left.name === null) - Number(right.name === null) || right.notes.length - left.notes.length || (left.name ?? '').localeCompare(right.name ?? ''));
+}
 
 const PENDING_SHARE_KEY = 'ocreda-pending-share';
+const PENDING_TOPIC_KEY = 'ocreda-pending-share-topic';
+
+/** Remembers the Topic a visitor tried to open, so it opens once they are signed in. */
+export function rememberPendingTopic(token: string, name: string | null): void {
+  try { localStorage.setItem(PENDING_TOPIC_KEY, JSON.stringify({ token, name })); } catch { /* They pick it again. */ }
+}
+
+/** The Topic the visitor tried to open on this link, once. Undefined when there was none. */
+export function takePendingTopic(token: string): string | null | undefined {
+  try {
+    const pending = JSON.parse(localStorage.getItem(PENDING_TOPIC_KEY) ?? 'null') as { token?: string; name?: string | null } | null;
+    localStorage.removeItem(PENDING_TOPIC_KEY);
+    return pending?.token === token ? pending.name ?? null : undefined;
+  } catch { return undefined; }
+}
 
 /** Remembers the link a visitor came from, so signing up brings them back to it. */
 export function rememberPendingShare(token: string): void {
@@ -78,7 +111,7 @@ function titleOf(text: string): string {
 
 // ── Local development mode: sharing kept in the browser ──────────────────────
 
-type LocalLink = { id: string; token: string; createdAt: string; revokedAt: string | null; notes: Array<{ rawText: string; notedAt: string }>; copiedToDomain: string | null };
+type LocalLink = { id: string; token: string; createdAt: string; revokedAt: string | null; notes: Array<{ rawText: string; notedAt: string; topic?: string | null }>; copiedToDomain: string | null };
 type LocalSharing = { links: LocalLink[] };
 const LOCAL_KEY = 'ocreda-local-sharing';
 
@@ -110,11 +143,11 @@ export async function listShareLinks(): Promise<ShareLink[]> {
 }
 
 /**
- * Makes a link to the given notes, freezing their text as it is now. Returns
- * its token. Only the person's own notes can be shared: shared notes and
+ * Makes a link to the given notes, freezing their text and the name of their
+ * Topic as they are now. Returns its token. Only the person's own notes can be shared: shared notes and
  * sample notes are left out.
  */
-export async function createShareLink(notes: Note[]): Promise<string> {
+export async function createShareLink(notes: Note[], topicOf: Record<string, string> = {}): Promise<string> {
   const shareable = notes.filter((note) => !note.is_sample && !note.vault_id && note.raw_text.trim());
   if (!shareable.length) throw new Error('Pick the notes you want to share');
   if (IS_LOCAL_MODE) {  // DEV-LOCAL-MODE
@@ -123,7 +156,7 @@ export async function createShareLink(notes: Note[]): Promise<string> {
     const inOrder = [...shareable].sort((left, right) => right.created_at.localeCompare(left.created_at));
     state.links.unshift({
       id: crypto.randomUUID(), token, createdAt: new Date().toISOString(), revokedAt: null, copiedToDomain: null,
-      notes: inOrder.map((note) => ({ rawText: note.raw_text, notedAt: note.created_at })),
+      notes: inOrder.map((note) => ({ rawText: note.raw_text, notedAt: note.created_at, topic: topicOf[note.id]?.toLowerCase() === 'orphans' ? null : topicOf[note.id] ?? null })),
     });
     writeLocal(state);
     return token;
@@ -192,8 +225,8 @@ export async function getSharedLink(token: string, asVisitor = false): Promise<S
       sharerName: 'Local', sharerAvatarUrl: null, isOwner: false, copiedToDomain: null,
       vault: asVisitor || !vault || !vaultStatus ? null : { name: vault.name, status: vaultStatus },
       notes: link.notes.map((note, position) => ({
-        position, title: titleOf(note.rawText), notedAt: note.notedAt,
-        text: asVisitor && position >= FREE_SHARED_NOTES ? null : note.rawText,
+        position, topic: note.topic ?? null, title: asVisitor ? '' : titleOf(note.rawText),
+        notedAt: asVisitor ? '' : note.notedAt, text: asVisitor ? null : note.rawText,
       })),
     };
   }
@@ -208,7 +241,7 @@ export async function getSharedLink(token: string, asVisitor = false): Promise<S
     copiedToDomain: typeof view.copied_to_domain === 'string' ? view.copied_to_domain : null,
     vault: readVaultView(view.vault),
     notes: (Array.isArray(view.notes) ? view.notes as Array<Record<string, unknown>> : []).map((note) => ({
-      position: Number(note.position), title: String(note.title ?? ''),
+      position: Number(note.position), topic: typeof note.topic === 'string' ? note.topic : null, title: String(note.title ?? ''),
       text: typeof note.text === 'string' ? note.text : null, notedAt: String(note.noted_at ?? ''),
     })),
   };
