@@ -26,6 +26,7 @@ import { getAiMode, useAiMode } from '@/lib/ai-mode';
 import { setSampleMode, useSampleMode, workspaceScope } from '@/lib/sample-mode';
 import { setAnalyticsSample, track, trackOnce } from '@/lib/analytics';
 import { isSampleGuide, loadSampleVault, SampleVault } from '@/lib/sample-vault';
+import ShareUpdates from '@/components/ShareUpdates';
 import { listVaults, removeVault, setVaultInRetrieval, Vault } from '@/lib/vaults-api';
 import { FeedbackButton } from '@/components/FeedbackButton';
 import { recordNoteWhyEngagement } from '@/lib/note-why-engagement';
@@ -733,6 +734,10 @@ export default function OcredaHome() {
     try { await setVaultInRetrieval(vault.id, on); }
     catch (err) { apply(!on); setError(safeErrorMessage(err, 'That vault setting could not be saved.')); }
   };
+  const refreshVaults = async () => {
+    try { setVaults(await listVaults()); }
+    catch (err) { setError(safeErrorMessage(err, 'Those notes were added. Reload the page to see them.')); }
+  };
   const deleteVault = async (vault: Vault) => {
     const count = vault.notes.length;
     if (!window.confirm(`Remove ${vault.name}’s vault? Its ${count} ${count === 1 ? 'note leaves' : 'notes leave'} your Ocreda. You can add them again from ${vault.name}’s link.`)) return;
@@ -1076,7 +1081,7 @@ export default function OcredaHome() {
           : activeVault ? <VaultDetail vault={activeVault} busy={saving} onClose={() => setActiveVaultId(null)} onOpenNote={(note) => { track('shared_note_opened', { from: 'vault' }); setActiveSharedNoteId(note.id); }} onToggleRetrieval={() => void toggleVaultRetrieval(activeVault)} onRemove={() => void deleteVault(activeVault)} />
           : activeMuse || showUnsorted ? <MuseDetail title={showUnsorted ? ORPHANS_MUSE : activeMuse ?? ''} notes={showUnsorted ? unsortedNotes : notesByMuse.get(activeMuse ?? '') ?? []} muses={muses} onMoveNotes={moveNotesToDomain} isUnsorted={showUnsorted} busy={saving} onClose={closeLibrary} onAddNote={() => openNewNote(showUnsorted ? ORPHANS_MUSE : activeMuse ?? ORPHANS_MUSE)} onOpenNote={openExistingNote} onEdit={() => { const meta = muses.find((item) => item.title === activeMuse); if (meta) setMuseEditor({ originalTitle: meta.title, title: meta.title, description: meta.description }); }} onDelete={() => { if (activeMuse) void removeMuse(activeMuse); }} onShare={sampleMode || showUnsorted ? undefined : () => void shareNotes(notesByMuse.get(activeMuse ?? '') ?? [])} onShareNotes={sampleMode ? undefined : shareNotes} />
           : view === 'muses' ? <MuseGrid muses={muses} projects={projects} notes={notes} notesByMuse={notesByMuse} busy={saving} onClose={closeLibrary} onAddNote={(muse) => openNewNote(muse ?? ORPHANS_MUSE)} onAddMuse={() => setMuseEditor({ originalTitle: null, title: '', description: '' })} onEditMuse={(muse) => setMuseEditor({ originalTitle: muse.title, title: muse.title, description: muse.description })} onDeleteMuse={(title) => void removeMuse(title)} onOpenNote={openExistingNote} />
-          : <CortexHome vaults={vaults} onOpenVault={(vault) => { track('vault_opened', { notes: vault.notes.length }); setActiveVaultId(vault.id); }} onToggleVaultRetrieval={(vault) => void toggleVaultRetrieval(vault)} onRemoveVault={(vault) => void deleteVault(vault)} projects={projects} muses={muses} pinnedMuseTitles={pinnedMuseTitles} notes={notes} notesByMuse={notesByMuse} userEmail={user?.email ?? ''} busy={saving} onOpenMuse={openMuse} onTogglePin={togglePinnedMuse} onAddMuse={() => setMuseEditor({ originalTitle: null, title: '', description: '' })} onSpeak={() => openNewNote(undefined, true)} onAddNote={() => openNewNote()} onOpenImport={() => setImportOpen(true)} onOpenPage={(project, page) => { setActiveProjectId(project.id); setActivePageId(page.id); }} onOpenNote={openExistingNote} onMoveNotes={moveNotesToDomain} onShareNotes={sampleMode ? undefined : shareNotes} recentNotes={recentNotes} />}
+          : <CortexHome vaults={vaults} onVaultsChanged={() => void refreshVaults()} onOpenVault={(vault) => { track('vault_opened', { notes: vault.notes.length }); setActiveVaultId(vault.id); }} onToggleVaultRetrieval={(vault) => void toggleVaultRetrieval(vault)} onRemoveVault={(vault) => void deleteVault(vault)} projects={projects} muses={muses} pinnedMuseTitles={pinnedMuseTitles} notes={notes} notesByMuse={notesByMuse} userEmail={user?.email ?? ''} busy={saving} onOpenMuse={openMuse} onTogglePin={togglePinnedMuse} onAddMuse={() => setMuseEditor({ originalTitle: null, title: '', description: '' })} onSpeak={() => openNewNote(undefined, true)} onAddNote={() => openNewNote()} onOpenImport={() => setImportOpen(true)} onOpenPage={(project, page) => { setActiveProjectId(project.id); setActivePageId(page.id); }} onOpenNote={openExistingNote} onMoveNotes={moveNotesToDomain} onShareNotes={sampleMode ? undefined : shareNotes} recentNotes={recentNotes} />}
         {/* Above the sheets and the open note (z-50), so a warning is seen where it happened (Dec 16). */}
         {notice && !error && <div role="status" aria-live="polite" className="fixed bottom-5 left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 rounded-lg bg-[#202020] px-4 py-3 text-sm text-white shadow-xl">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss" className="ml-4"><X className="inline h-4 w-4" /></button></div>}
         {error && !museEditor && !projectEditor && <div role="alert" className="fixed bottom-5 left-1/2 z-[60] max-w-[90vw] -translate-x-1/2 rounded-lg bg-[#202020] px-4 py-3 text-sm text-white shadow-xl">{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss error" className="ml-4"><X className="inline h-4 w-4" /></button></div>}
@@ -1364,8 +1369,8 @@ function HomeBarSheet({ kind, recentNotes = [], muses, notes, notesByMuse, pinne
   );
 }
 
-function CortexHome({ vaults, onOpenVault, onToggleVaultRetrieval, onRemoveVault, projects, muses, pinnedMuseTitles, notes, notesByMuse, userEmail, busy, onOpenMuse, onTogglePin, onAddMuse, onAddNote, onSpeak, onOpenImport, onOpenPage, onOpenNote, onMoveNotes, onShareNotes, recentNotes }: {
-  vaults: Vault[]; onOpenVault: (vault: Vault) => void; onToggleVaultRetrieval: (vault: Vault) => void; onRemoveVault: (vault: Vault) => void;
+function CortexHome({ vaults, onVaultsChanged, onOpenVault, onToggleVaultRetrieval, onRemoveVault, projects, muses, pinnedMuseTitles, notes, notesByMuse, userEmail, busy, onOpenMuse, onTogglePin, onAddMuse, onAddNote, onSpeak, onOpenImport, onOpenPage, onOpenNote, onMoveNotes, onShareNotes, recentNotes }: {
+  vaults: Vault[]; /** Notes someone shared were added. */ onVaultsChanged: () => void; onOpenVault: (vault: Vault) => void; onToggleVaultRetrieval: (vault: Vault) => void; onRemoveVault: (vault: Vault) => void;
   projects: CortexProject[]; muses: MuseMeta[]; pinnedMuseTitles: string[]; notes: Note[]; notesByMuse: Map<string, Note[]>; userEmail: string; busy: boolean;
   onOpenMuse: (title: string) => void; onTogglePin: (title: string) => void; onAddMuse: () => void; onAddNote: () => void;
   /** A new note that starts listening. */
@@ -1392,6 +1397,7 @@ function CortexHome({ vaults, onOpenVault, onToggleVaultRetrieval, onRemoveVault
       {/* The home page from the Dec 1 design: write or speak first, pinned Domains under it, every Domain behind the bottom tab. */}
       <main className="min-h-0 flex-1 overflow-y-auto px-4 pb-32 pt-12 sm:px-8 md:pt-10">
         <div className="mx-auto w-full max-w-[780px]">
+          {vaults.length > 0 && <ShareUpdates onAdded={onVaultsChanged} />}
           {/* Phone: two tiles. */}
           <div className="grid grid-cols-2 gap-3 md:hidden">
             <button type="button" onClick={onAddNote} className="flex h-[168px] flex-col justify-between rounded-[22px] border border-[#e4e4e7] bg-white p-5 text-left shadow-[0_1px_3px_rgba(0,0,0,0.04)] transition hover:border-[#c9d7fb] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]">

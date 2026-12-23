@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeft, Check, ChevronRight, Loader as Loader2, Lock } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { previewNoteText } from '@/lib/note-markdown';
-import { acceptSharedLink, clearPendingShare, getSharedLink, recordShareLinkView, rememberPendingShare, rememberPendingTopic, SharedLinkView, SharedNote, SharedTopic, takePendingTopic, topicsOf } from '@/lib/sharing-api';
+import { acceptSharedLink, clearPendingShare, getSharedLink, recordShareLinkView, rememberPendingShare, rememberPendingTopic, describeUpdate, SharedLinkView, SharedNote, SharedTopic, takePendingTopic, topicsOf } from '@/lib/sharing-api';
 import { track } from '@/lib/analytics';
 import { IS_LOCAL_MODE } from '@/dev/local-mode';  // DEV-LOCAL-MODE
 
@@ -37,13 +37,18 @@ function Avatar({ name, url }: { name: string; url: string | null }) {
   return <div data-clarity-mask="True" aria-hidden className="flex h-12 w-12 items-center justify-center rounded-full bg-[#bd315c] text-lg font-medium text-white">{name.trim().charAt(0).toUpperCase() || '?'}</div>;
 }
 
+/** Marks what was shared since the viewer joined and is not theirs yet. */
+function ChangeTag({ children }: { children: React.ReactNode }) {
+  return <span className="ml-2 inline-block whitespace-nowrap rounded-full bg-[#e7eeff] px-2 py-0.5 align-middle text-xs font-medium text-[#2f5fd0]">{children}</span>;
+}
+
 function NoteCard({ note }: { note: SharedNote }) {
   const [open, setOpen] = useState(false);
   const body = bodyOf(note);
   const long = body.length > 420;
   return (
     <article data-clarity-mask="True" className="rounded-xl border border-[#e6e7eb] bg-white p-5 shadow-sm">
-      <h3 className="text-base font-semibold text-[#222]">{note.title || 'Untitled note'}</h3>
+      <h3 className="text-base font-semibold text-[#222]">{note.title || 'Untitled note'}{note.change && <ChangeTag>{note.change === 'new' ? 'New' : 'New version'}</ChangeTag>}</h3>
       {body && <p className={`mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#555] ${long && !open ? 'line-clamp-6' : ''}`}>{previewNoteText(body)}</p>}
       {long && <button type="button" onClick={() => setOpen((value) => !value)} className="mt-2 text-sm font-medium text-[#477bea] hover:underline">{open ? 'Show less' : 'Read the whole note'}</button>}
     </article>
@@ -55,11 +60,11 @@ function topicLabel(topic: SharedTopic, only: boolean): string {
   return topic.name ?? (only ? 'Shared notes' : 'Other notes');
 }
 
-function TopicCard({ label, count, locked, onOpen }: { label: string; count: number; locked: boolean; onOpen: () => void }) {
+function TopicCard({ label, count, fresh, locked, onOpen }: { label: string; count: number; /** How many of its notes the viewer has not accepted yet. */ fresh: number; locked: boolean; onOpen: () => void }) {
   return (
     <button data-clarity-mask="True" type="button" onClick={onOpen} className="group flex w-full items-center gap-3 rounded-xl border border-[#e6e7eb] bg-white p-5 text-left shadow-sm transition hover:border-[#8fb1ff] hover:shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]">
       <span className="min-w-0 flex-1">
-        <span className="block break-words text-base font-semibold text-[#222]">{label}</span>
+        <span className="block break-words text-base font-semibold text-[#222]">{label}{fresh > 0 && <ChangeTag>{fresh} new</ChangeTag>}</span>
         <span className="mt-0.5 block text-sm text-[#777]">{count} {count === 1 ? 'note' : 'notes'}{locked && <span className="sr-only">, sign in to open</span>}</span>
       </span>
       {locked ? <Lock className="h-4 w-4 shrink-0 text-[#a9a9b2] group-hover:text-[#477bea]" aria-hidden /> : <ChevronRight className="h-4 w-4 shrink-0 text-[#a9a9b2] group-hover:text-[#477bea]" aria-hidden />}
@@ -151,8 +156,9 @@ export default function SharedLink({ token }: { token: string }) {
     setCopying(true); setError('');
     try {
       const accepted = await acceptSharedLink(token);
-      track('shared_notes_added', { notes: view?.notes.length ?? 0, status: accepted.status });
-      setVault({ name: accepted.vaultName, status: accepted.status === 'older' ? 'older' : 'current' });
+      track('shared_notes_added', { notes: accepted.added + accepted.updated, updated: accepted.updated, status: accepted.status });
+      setVault({ name: accepted.vaultName, joined: true, status: 'current' });
+      setView((current) => current && { ...current, notes: current.notes.map((note) => ({ ...note, change: null })) });
     }
     catch (err) { setError(err instanceof Error && err.message ? err.message : 'These notes could not be added. Please try again.'); }
     finally { setCopying(false); }
@@ -177,6 +183,8 @@ export default function SharedLink({ token }: { token: string }) {
 
   const total = view.notes.length;
   const noteWord = total === 1 ? 'note' : 'notes';
+  const newCount = view.notes.filter((note) => note.change === 'new').length;
+  const updatedCount = view.notes.filter((note) => note.change === 'updated').length;
   const named = topics.filter((topic) => topic.name !== null).length;
   // One Topic has nothing to choose between, so signed in it is open already.
   const shown = !signedIn ? null : topics.length === 1 ? topics[0] : openTopic === null ? null : topics[openTopic] ?? null;
@@ -208,20 +216,19 @@ export default function SharedLink({ token }: { token: string }) {
                 <p className="text-sm text-[#333]">This is your own link. People you send it to see the Topics, and sign in to read the notes.</p>
                 <Link href="/sharing" className="mt-3 inline-block shrink-0 rounded-md border border-[#adc3ff] bg-white px-4 py-2 text-sm font-medium text-[#477bea] hover:bg-[#f5f7fb] sm:mt-0">Manage sharing</Link>
               </>
-            ) : vault && vault.status !== 'newer' ? (
+            ) : vault?.status === 'current' ? (
               <>
-                <p data-clarity-mask="True" className="flex items-center gap-2 text-sm text-[#333]"><Check className="h-4 w-4 shrink-0 text-[#2e9a5b]" aria-hidden />{vault.status === 'current'
-                  ? <>These notes are in your “{vault.name}” vault, under Shared with me. Ocreda will bring them up while you write.</>
-                  : <>Your “{vault.name}” vault already has a newer share from {view.sharerName}, so it stays as it is.</>}</p>
+                <p data-clarity-mask="True" className="flex items-center gap-2 text-sm text-[#333]"><Check className="h-4 w-4 shrink-0 text-[#2e9a5b]" aria-hidden /><span>These notes are in your “{vault.name}” vault, under Shared with me. Ocreda will bring them up while you write.</span></p>
                 <Link href="/" className="mt-3 inline-block shrink-0 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] sm:mt-0">Open my notes</Link>
               </>
             ) : (
               <>
-                <p data-clarity-mask="True" className="text-sm text-[#333]">{vault
-                  ? <>{view.sharerName} shared again. Update your “{vault.name}” vault to their latest {noteWord}; the ones they took out leave it.</>
+                <p data-clarity-mask="True" className="text-sm text-[#333]">{vault?.joined
+                  ? <>{view.sharerName} shared {describeUpdate(newCount, updatedCount)} since you joined.{updatedCount > 0 && ` A new version takes the place of the one you have.`} The rest of your “{vault.name}” vault stays as it is.</>
+                  : vault ? <>Add these {noteWord} to your “{vault.name}” vault. What is already there stays.</>
                   : <>Add these {noteWord} to your Ocreda, in a vault of {view.sharerName}’s own. They stay as {view.sharerName} wrote them, and show up alongside what you write.</>}</p>
                 <button type="button" disabled={copying} onClick={() => void addToMyNotes()} className="mt-3 inline-flex shrink-0 items-center gap-2 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] disabled:cursor-wait disabled:opacity-60 sm:mt-0">
-                  {copying && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}{vault ? `Update ${vault.name}’s vault` : `Add ${total === 1 ? 'this note' : `all ${total} notes`} to my Ocreda`}
+                  {copying && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}{vault?.joined ? (newCount ? `Add ${newCount + updatedCount === 1 ? 'it' : 'them'} to my Ocreda` : `Update ${updatedCount === 1 ? 'it' : 'them'}`) : `Add ${total === 1 ? 'this note' : `all ${total} notes`} to my Ocreda`}
                 </button>
               </>
             )}
@@ -256,7 +263,7 @@ export default function SharedLink({ token }: { token: string }) {
             <h2 id="shared-topics" className="text-sm font-semibold text-[#222]">{named ? 'Topics' : 'Notes'}</h2>
             {!signedIn && <p className="mt-1 text-sm text-[#777]">{topics.length === 1 ? 'Open it' : 'Open one'} to sign in and read the notes. It’s free.</p>}
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              {topics.map((topic, index) => <TopicCard key={topic.name ?? ''} label={topicLabel(topic, topics.length === 1)} count={topic.notes.length} locked={!signedIn} onOpen={() => tryTopic(index)} />)}
+              {topics.map((topic, index) => <TopicCard key={topic.name ?? ''} label={topicLabel(topic, topics.length === 1)} count={topic.notes.length} fresh={topic.notes.filter((note) => note.change).length} locked={!signedIn} onOpen={() => tryTopic(index)} />)}
             </div>
           </section>
         )}
