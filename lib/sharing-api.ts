@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { Note } from './types';
-import { IS_LOCAL_MODE, localAcceptIntoVault, localReadVaults, localDismissShare, localGetNotes, localReadVaults, LocalSharedNote, localShareChange } from '@/dev/local-mode';  // DEV-LOCAL-MODE
+import { IS_LOCAL_MODE, localAcceptIntoVault, localDismissShare, localGetNotes, localReadVaults, LocalSharedNote, localShareChange } from '@/dev/local-mode';  // DEV-LOCAL-MODE
 import { authCallbackSiteUrl, sharedNoteSiteUrl } from './site-url';
 
 /**
