@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import LifeGoalOnboarding from './LifeGoalOnboarding';
+import PolicyNotice from './PolicyNotice';
 
 // '/s/' is a shared link, which opens without an account ('/sharing' does not match it).
 const PUBLIC_PATHS = ['/auth', '/s/', '/pricing'];
@@ -31,5 +32,11 @@ export default function AppChrome({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return <LifeGoalOnboarding key={user.id} userId={user.id}>{children}</LifeGoalOnboarding>;
+  return (
+    <LifeGoalOnboarding key={user.id} userId={user.id}>
+      {children}
+      {/* Home only: closing it refreshes the account, which would reload the Profile form. */}
+      {pathname === '/' && <PolicyNotice user={user} />}
+    </LifeGoalOnboarding>
+  );
 }
