@@ -24,6 +24,8 @@ import { loadNotesUsing, loadSharedRetrieval, SharedRetrieval, storeSharedRetrie
 import { defaultNoteTitle, findAnchor, readNoteTitle, RELATED_NOTES_PAGE_SIZE, splitIntoParagraphs } from '@/supabase/functions/_shared/relevance';
 import { getAiMode, useAiMode } from '@/lib/ai-mode';
 import { setSampleMode, useSampleMode, workspaceScope } from '@/lib/sample-mode';
+import { takeStartChoice } from '@/lib/onboarding-start';
+import { STARTER_VAULTS } from '@/lib/starter-vaults';
 import { setAnalyticsSample, track, trackOnce } from '@/lib/analytics';
 import { isSampleGuide, loadSampleVault, SampleVault } from '@/lib/sample-vault';
 import ShareUpdates from '@/components/ShareUpdates';
@@ -781,6 +783,16 @@ export default function OcredaHome() {
     const draft: Note = { id: createDraftId(), user_id: userId ?? '', raw_text: '', summary: null, target_date: null, time_of_day: null, category: muse, category_updated_at: null, created_at: new Date().toISOString(), is_sample: sampleMode };
     setNewNote({ key: draft.id, draft, createdId: null, dictate });
   };
+  // What they chose on the welcome page before signing in. An account that already has notes just opens.
+  useEffect(() => {
+    if (loading || !userId) return;
+    const start = takeStartChoice();
+    if (!start || !isEmpty) return;
+    if (start.kind === 'sample') setSampleMode(userId, true);
+    else if (start.kind === 'import') setImportOpen(true);
+    else openNewNote();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, userId]);
   const openExistingNote = (note: Note, autoSearch = true, fromNoteId: string | null = null) => {
     setError('');
     track(note.vault_id ? 'shared_note_opened' : 'note_opened');
@@ -1196,7 +1208,19 @@ function EmptyWorkspace({ displayName, userEmail, existingDomains, onAddNote, on
           <h1 data-clarity-mask="True" className="flex items-center justify-center gap-3 text-[28px] font-medium tracking-[-0.02em] sm:text-[36px]"><OcredaMark className="h-9 w-9 sm:h-10 sm:w-10" /> Welcome to Ocreda, {displayName || 'you'}</h1>
           <p className="mt-2 text-base text-[#777] sm:text-lg">Let your knowledge proactively come to you without asking</p>
         </div>
-        {onTrySamples && <>
+        {onTrySamples && STARTER_VAULTS.length > 0 && <>
+          <h2 className="mt-[clamp(28px,4vh,48px)] text-center text-[17px] font-semibold text-[#1b3f88]">Start with a ready-made vault</h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {STARTER_VAULTS.map((vault) => (
+              <Link key={vault.token} href={`/s/${vault.token}`} className="rounded-[14px] border border-[#a8c4ff] bg-[#edf3ff] px-5 py-4 hover:border-[#477bea] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#477bea]">
+                <span className="block text-[15px] font-semibold text-[#1b3f88]">{vault.name}</span>
+                <span className="mt-0.5 block text-sm text-[#555]">{vault.description}</span>
+              </Link>
+            ))}
+          </div>
+          <h2 className="mt-8 text-center text-sm font-normal text-[#767680]">Or start with my own notes</h2>
+        </>}
+        {onTrySamples && !STARTER_VAULTS.length && <>
           <div className="mt-[clamp(28px,4vh,48px)] flex flex-col items-center gap-4 rounded-[20px] border border-[#a8c4ff] bg-[#edf3ff] px-6 py-5 text-center sm:flex-row sm:text-left">
             <div className="min-w-0 flex-1">
               <h2 className="text-[17px] font-semibold text-[#1b3f88]">See it work before you add anything</h2>
@@ -1210,7 +1234,7 @@ function EmptyWorkspace({ displayName, userEmail, existingDomains, onAddNote, on
           <NoteImporter onImport={onImport} importError={importError} existingDomains={existingDomains} />
           <div className="flex min-h-[338px] flex-col items-center rounded-[20px] bg-[#f6f6f8] px-8 py-8 text-center">
             <h2 className="text-[17px] font-semibold">Add one note to start.</h2>
-            <p className="mt-2 max-w-[330px] text-base leading-relaxed text-[#777]">This way there is a cold start, but you will<br className="hidden sm:block" /> start cleanly.</p>
+            <p className="mt-2 max-w-[330px] text-base leading-relaxed text-[#777]">Connections appear as you add more.</p>
             <button type="button" onClick={onAddNote} aria-label="Add one note" className="mt-20 flex h-9 w-[145px] items-center justify-center rounded-md bg-[#477bea] text-white hover:bg-[#3d6ed7]"><Plus className="h-5 w-5" /></button>
           </div>
         </div>

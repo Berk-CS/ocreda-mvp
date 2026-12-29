@@ -1,6 +1,8 @@
 'use client';
 
 import SiteFooter from '@/components/SiteFooter';
+import HowItWorks from '@/components/HowItWorks';
+import { takeStartChoice } from '@/lib/onboarding-start';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,12 +20,6 @@ import { IS_LOCAL_MODE } from '@/dev/local-mode';  // DEV-LOCAL-MODE
  * the visitor to sign in. Signed in, a Topic opens to its notes, and one
  * button adds them all to your own (PDF item 4, Dec 21).
  */
-
-const HOW_IT_WORKS = [
-  { title: 'Write notes as you go', text: 'Ideas, lessons, things you read. No folders or tags to keep up.' },
-  { title: 'Your notes come back to you', text: 'While you write, Ocreda brings up the older notes that matter to what you are working on.' },
-  { title: 'See how they connect', text: 'It shows where a note supports, extends or contradicts another, in your own words.' },
-];
 
 function bodyOf(note: SharedNote): string {
   return (note.text ?? '').trim().split('\n').slice(1).join('\n').trim();
@@ -159,10 +155,19 @@ export default function SharedLink({ token }: { token: string }) {
       track('shared_notes_added', { notes: accepted.added + accepted.updated, updated: accepted.updated, status: accepted.status });
       setVault({ name: accepted.vaultName, joined: true, status: 'current' });
       setView((current) => current && { ...current, notes: current.notes.map((note) => ({ ...note, change: null })) });
+      return true;
     }
-    catch (err) { setError(err instanceof Error && err.message ? err.message : 'These notes could not be added. Please try again.'); }
+    catch (err) { setError(err instanceof Error && err.message ? err.message : 'These notes could not be added. Please try again.'); return false; }
     finally { setCopying(false); }
   };
+
+  // Chosen on the welcome page, so it is added without asking again. If that fails, the button below is still there.
+  useEffect(() => {
+    if (!signedIn || state !== 'ready' || !view || view.isOwner || !takeStartChoice(token)) return;
+    if (view.vault?.status === 'current') { router.replace('/'); return; }
+    void addToMyNotes().then((added) => { if (added) router.replace('/'); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn, state, token, view]);
 
   if (authLoading || state === 'loading') {
     return <div className="flex min-h-[100dvh] items-center justify-center bg-white"><Loader2 className="h-7 w-7 animate-spin text-[#477bea]" /></div>;
@@ -240,15 +245,7 @@ export default function SharedLink({ token }: { token: string }) {
           <section className="mt-6 rounded-xl border border-[#e6e7eb] bg-white p-5" aria-labelledby="how-ocreda-works">
             <h2 id="how-ocreda-works" className="text-sm font-semibold text-[#222]">How Ocreda works</h2>
             <p className="mt-1 text-sm text-[#777]">You don’t look for your notes. They come to you.</p>
-            <ol className="mt-4 grid gap-4 sm:grid-cols-3">
-              {HOW_IT_WORKS.map((step, index) => (
-                <li key={step.title}>
-                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[#eef2ff] text-xs font-semibold text-[#477bea]">{index + 1}</div>
-                  <h3 className="mt-2 text-sm font-medium text-[#222]">{step.title}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-[#777]">{step.text}</p>
-                </li>
-              ))}
-            </ol>
+            <div className="mt-4"><HowItWorks /></div>
           </section>
         )}
 

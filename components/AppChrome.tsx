@@ -7,7 +7,7 @@ import LifeGoalOnboarding from './LifeGoalOnboarding';
 import PolicyNotice from './PolicyNotice';
 
 // '/s/' is a shared link, which opens without an account ('/sharing' does not match it).
-const PUBLIC_PATHS = ['/auth', '/s/', '/pricing'];
+const PUBLIC_PATHS = ['/auth', '/s/', '/pricing', '/welcome'];
 
 export default function AppChrome({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -17,10 +17,11 @@ export default function AppChrome({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (loading || isPublic || user) return;
-    router.replace('/auth');
-  }, [user, loading, isPublic, router]);
+    router.replace(pathname === '/' ? '/welcome' : '/auth');
+  }, [user, loading, isPublic, pathname, router]);
 
-  if (isPublic) {
+  // Someone who signed up from a shared link answers the same questions, before the notes.
+  if (isPublic && !(user && pathname.startsWith('/s/'))) {
     return <>{children}</>;
   }
 
