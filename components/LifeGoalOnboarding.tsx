@@ -1,18 +1,24 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { EMPTY_LIFE_GOAL_ANSWERS, lifeGoalOnboardingDue, saveLifeGoalProfile } from '@/lib/life-goal-profile';
 import { clearPendingAnswers, pendingAnswers } from '@/lib/onboarding-start';
 import LifeGoalForm from './LifeGoalForm';
 
+const NewPersonContext = createContext(false);
+/** Whether this person's goal and background were first asked for on this visit: they have just signed up. */
+export const useIsNewPerson = () => useContext(NewPersonContext);
+
 /** Asks new people their goal and background, unless they answered on the welcome page before signing in. */
 export default function LifeGoalOnboarding({ userId, children }: { userId: string; children: ReactNode }) {
   const [state, setState] = useState<'checking' | 'ready' | 'onboarding'>('checking');
+  const [isNew, setIsNew] = useState(false);
 
   useEffect(() => {
     let active = true;
     lifeGoalOnboardingDue(userId).then(async (due) => {
       const answered = pendingAnswers();
+      if (active) setIsNew(due);
       if (due && answered) {
         // If this fails, the form opens with their answers in it.
         try { await saveLifeGoalProfile(userId, answered); }
@@ -27,7 +33,7 @@ export default function LifeGoalOnboarding({ userId, children }: { userId: strin
     return () => { active = false; };
   }, [userId]);
 
-  if (state === 'ready') return <>{children}</>;
+  if (state === 'ready') return <NewPersonContext.Provider value={isNew}>{children}</NewPersonContext.Provider>;
   if (state === 'checking') return (
     <div role="status" className="grid min-h-screen place-items-center bg-background">
       <span className="sr-only">Loading your workspace</span>

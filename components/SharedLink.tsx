@@ -2,7 +2,8 @@
 
 import SiteFooter from '@/components/SiteFooter';
 import HowItWorks from '@/components/HowItWorks';
-import { takeStartChoice } from '@/lib/onboarding-start';
+import { useIsNewPerson } from '@/components/LifeGoalOnboarding';
+import { askFirstThought, firstThoughtDue } from '@/lib/onboarding-start';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -18,7 +19,9 @@ import { IS_LOCAL_MODE } from '@/dev/local-mode';  // DEV-LOCAL-MODE
  * The page a share link opens: who shared, and the Topics their notes are in.
  * Without an account it also says how Ocreda works, and opening a Topic asks
  * the visitor to sign in. Signed in, a Topic opens to its notes, and one
- * button adds them all to your own (PDF item 4, Dec 21).
+ * button adds them all to your own (PDF item 4, Dec 21). For someone who just
+ * signed up here they are added without asking, so their app is not empty
+ * (Dec 28).
  */
 
 function bodyOf(note: SharedNote): string {
@@ -82,6 +85,7 @@ export default function SharedLink({ token }: { token: string }) {
   // The viewer's vault for this person and how this link compares with it, kept current after accepting.
   const [vault, setVault] = useState<SharedLinkView['vault']>(null);
   const [error, setError] = useState('');
+  const isNewPerson = useIsNewPerson();
 
   useEffect(() => {
     if (authLoading) return;
@@ -161,13 +165,17 @@ export default function SharedLink({ token }: { token: string }) {
     finally { setCopying(false); }
   };
 
-  // Chosen on the welcome page, so it is added without asking again. If that fails, the button below is still there.
+  // Added without asking for someone who just signed up from this link, who
+  // stays to read. If adding fails, the button below is still there.
+  const autoAdded = useRef(false);
   useEffect(() => {
-    if (!signedIn || state !== 'ready' || !view || view.isOwner || !takeStartChoice(token)) return;
-    if (view.vault?.status === 'current') { router.replace('/'); return; }
-    void addToMyNotes().then((added) => { if (added) router.replace('/'); });
+    if (!signedIn || !user || state !== 'ready' || !view || view.isOwner || autoAdded.current) return;
+    if (!isNewPerson) return;
+    autoAdded.current = true;
+    if (view.vault?.status === 'current') return;
+    void addToMyNotes().then((added) => { if (added) askFirstThought(user.id, false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signedIn, state, token, view]);
+  }, [isNewPerson, signedIn, state, token, view]);
 
   if (authLoading || state === 'loading') {
     return <div className="flex min-h-[100dvh] items-center justify-center bg-white"><Loader2 className="h-7 w-7 animate-spin text-[#477bea]" /></div>;
@@ -224,7 +232,7 @@ export default function SharedLink({ token }: { token: string }) {
             ) : vault?.status === 'current' ? (
               <>
                 <p data-clarity-mask="True" className="flex items-center gap-2 text-sm text-[#333]"><Check className="h-4 w-4 shrink-0 text-[#2e9a5b]" aria-hidden /><span>These notes are in your “{vault.name}” vault, under Shared with me. Ocreda will bring them up while you write.</span></p>
-                <Link href="/" className="mt-3 inline-block shrink-0 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] sm:mt-0">Open my notes</Link>
+                <Link href="/" className="mt-3 inline-block shrink-0 rounded-md bg-[#477bea] px-4 py-2 text-sm font-medium text-white hover:bg-[#3d6ed7] sm:mt-0">{user && firstThoughtDue(user.id, false) ? 'Try it now' : 'Open my notes'}</Link>
               </>
             ) : (
               <>

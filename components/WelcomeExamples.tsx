@@ -1,12 +1,14 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * What a retrieval looks like, on the welcome page: one invented example of
  * each kind of card, about things anyone has been through. Names and colors
- * follow the app's own cards (DESIGN_TONES in app/page.tsx). The dots or a
- * swipe move between them; nothing moves by itself.
+ * follow the app's own cards (DESIGN_TONES in app/page.tsx). They change by
+ * themselves, and the dots or a swipe move between them. The clock starts over
+ * after every move, and stops while someone points at or tabs into an example,
+ * or has asked their device for less motion.
  */
 type Example = {
   kind: string; ink: string; soft: string; tint: string;
@@ -55,6 +57,8 @@ const EXAMPLES: Example[] = [
   },
 ];
 
+const SWITCH_AFTER_MS = 7000;
+
 export default function WelcomeExamples() {
   const trackRef = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
@@ -66,9 +70,16 @@ export default function WelcomeExamples() {
     track.scrollTo({ left: index * track.clientWidth, behavior: still ? 'auto' : 'smooth' });
   };
 
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (held || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setInterval(() => { if (!document.hidden) show((current + 1) % EXAMPLES.length); }, SWITCH_AFTER_MS);
+    return () => window.clearInterval(timer);
+  }, [current, held]);
+
   return (
-    <section aria-label="Examples of what Ocreda brings up">
-      <div className="overflow-hidden rounded-2xl border border-[#e6e7eb] bg-white shadow-[0_12px_40px_rgba(20,20,30,0.08)]">
+    <section onFocus={(event) => { if (event.target.matches(':focus-visible')) setHeld(true); }} onBlur={() => setHeld(false)} aria-label="Examples of what Ocreda brings up">
+      <div onPointerEnter={(event) => { if (event.pointerType === 'mouse') setHeld(true); }} onPointerLeave={() => setHeld(false)} className="overflow-hidden rounded-2xl border border-[#e6e7eb] bg-white shadow-[0_12px_40px_rgba(20,20,30,0.08)]">
         <div ref={trackRef} onScroll={(event) => setCurrent(Math.round(event.currentTarget.scrollLeft / event.currentTarget.clientWidth))}
           className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {EXAMPLES.map((example) => (
